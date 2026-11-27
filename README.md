@@ -1,0 +1,69 @@
+# PontoSync (HoraEscala) — Android
+
+Aplicativo Android nativo para **importação de espelhos de ponto em PDF/texto**, cálculo automático e auditável de **banco de horas por verbas**, consulta offline-first de **feriados** e **agendamento de compensações** com geração de relatório formal pronto para envio por e-mail ou compartilhamento.
+
+## Principais Funcionalidades
+
+- **Importação Determinística de Espelho de Ponto (PDF/Texto):** lê documentos PDF selecionados diretamente no dispositivo via `OpenDocument` e `PDFBox`, extraindo batidas diárias (`Entrada`, `Intervalo`, `Retorno`, `Saída`), ocorrências (`TRA`, `COM`, `DSR`, trocas de escala) e resumo de verbas.
+- **Auditoria de Verbas e Saldo Líquido:**
+  - `V003` — Horas normais trabalhadas (informativo)
+  - `V154` — Hora Extra 100% (**crédito `+`**)
+  - `V171` — Adicional Noturno (informativo)
+  - `D036` — Atrasos / saídas antecipadas (**débito `-`**)
+  - `C502` — Compensações já lançadas (**baixa `-`**)
+  - `C300` / `C503` — Faltas abonadas e serviço externo (neutros/informativos)
+  - **Fórmula:** `Saldo da Competência = V154 - (D036 + C502)` e `Saldo Disponível = ∑ Competências - ∑ Compensações Agendadas`.
+- **Calendário Interativo de Compensações:** seleção de múltiplos dias com cálculo automático da carga horária conforme a escala ativa e bloqueio de datas inválidas (domingos `DSR` ou feriados).
+- **Feriados Nacionais, Estaduais e Municipais:** sincronização via API pública com cache local em **Room** para operação offline.
+- **Relatório Formal para Aprovação:** montagem em um toque do resumo por competência, datas solicitadas, carga compensada e saldo remanescente via `Intent.ACTION_SEND` / `ACTION_SENDTO`.
+- **Privacidade & Offline-First (LGPD):** todos os espelhos de ponto são processados e armazenados exclusivamente no dispositivo.
+
+## Stack Tecnológica
+
+- **Linguagem:** Kotlin 2.x
+- **UI:** Jetpack Compose + Material 3
+- **Assincronismo:** Kotlin Coroutines & StateFlow
+- **Persistência Local:** Room Database
+- **Rede & PDF:** Retrofit + Apache PDFBox (Android)
+- **Qualidade:** JUnit, Android Lint e Detekt
+
+## Arquitetura
+
+O projeto segue separação estrita em camadas (`data` → `domain` → `ui`):
+
+```text
+app/src/main/java/br/com/pontosync/
+├── data/          # Room DAOs, entidades, Retrofit API e implementações de Repository
+├── domain/
+│   ├── model/     # Entidades imutáveis, escalas, verbas e relatórios de saldo
+│   ├── parser/    # Parser determinístico de PDF/texto do espelho de ponto
+│   ├── repository/# Contratos de repositório
+│   └── usecase/   # Cálculo de saldo, validação de agendamento e geração de relatório
+└── ui/            # Telas Compose (Saldo, Importar, Agenda), ViewModels e componentes
+```
+
+## Pré-requisitos
+
+- **JDK 21** (ou compatível com o Gradle do projeto)
+- **Android SDK** (`compileSdk` / `targetSdk` 35, `minSdk` 26)
+- Arquivo `local.properties` apontando para o caminho local do Android SDK (`sdk.dir=...`)
+
+## Como Compilar e Testar
+
+```bash
+# Compilar APK de depuração
+./gradlew assembleDebug
+
+# Executar suíte de testes unitários
+./gradlew testDebugUnitTest
+
+# Rodar Android Lint
+./gradlew lintDebug
+
+# Rodar análise estática Detekt
+./gradlew detekt
+```
+
+## Assinatura de Release
+
+As chaves e propriedades de assinatura (`keystore/` e `keystore.properties`) ficam fora do controle de versão por segurança. Para gerar builds assinados, crie `keystore.properties` localmente conforme o padrão do Gradle com seu próprio keystore.

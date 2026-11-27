@@ -1,0 +1,62 @@
+package br.com.pontosync.di
+
+import androidx.room.Room
+import br.com.pontosync.data.local.PontoSyncDatabase
+import br.com.pontosync.data.pdf.AndroidPdfBoxTextExtractor
+import br.com.pontosync.data.pdf.PdfTextExtractor
+import br.com.pontosync.data.remote.HolidayApiService
+import br.com.pontosync.data.repository.CompensationRepositoryImpl
+import br.com.pontosync.data.repository.HolidayRepositoryImpl
+import br.com.pontosync.data.repository.TimeCardRepositoryImpl
+import br.com.pontosync.domain.parser.EspelhoPontoTextParser
+import br.com.pontosync.domain.repository.CompensationRepository
+import br.com.pontosync.domain.repository.HolidayRepository
+import br.com.pontosync.domain.repository.TimeCardRepository
+import br.com.pontosync.domain.usecase.CalculateHourBalanceUseCase
+import br.com.pontosync.domain.usecase.GenerateCoordinatorReportUseCase
+import br.com.pontosync.domain.usecase.ScheduleCompensationUseCase
+import br.com.pontosync.ui.dashboard.DashboardViewModel
+import br.com.pontosync.ui.importer.ImportViewModel
+import br.com.pontosync.ui.schedule.ScheduleCompensationViewModel
+import org.koin.android.ext.koin.androidContext
+import org.koin.core.module.dsl.viewModel
+import org.koin.dsl.module
+import retrofit2.Retrofit
+import retrofit2.converter.gson.GsonConverterFactory
+
+val appModule = module {
+    single {
+        Room.databaseBuilder(
+            androidContext(),
+            PontoSyncDatabase::class.java,
+            "pontosync.db"
+        ).fallbackToDestructiveMigration(true).build()
+    }
+
+    single { get<PontoSyncDatabase>().timeCardDao() }
+    single { get<PontoSyncDatabase>().holidayDao() }
+    single { get<PontoSyncDatabase>().compensationDao() }
+
+    single<HolidayApiService> {
+        Retrofit.Builder()
+            .baseUrl(HolidayApiService.BASE_URL)
+            .addConverterFactory(GsonConverterFactory.create())
+            .build()
+            .create(HolidayApiService::class.java)
+    }
+
+    single<PdfTextExtractor> { AndroidPdfBoxTextExtractor(androidContext()) }
+    single { EspelhoPontoTextParser() }
+
+    single<TimeCardRepository> { TimeCardRepositoryImpl(get(), get(), get()) }
+    single<HolidayRepository> { HolidayRepositoryImpl(get(), get()) }
+    single<CompensationRepository> { CompensationRepositoryImpl(get()) }
+
+    factory { CalculateHourBalanceUseCase() }
+    factory { ScheduleCompensationUseCase(get(), get()) }
+    factory { GenerateCoordinatorReportUseCase() }
+
+    viewModel { DashboardViewModel(get(), get(), get()) }
+    viewModel { ImportViewModel(get(), get()) }
+    viewModel { ScheduleCompensationViewModel(get(), get(), get(), get(), get(), get()) }
+}

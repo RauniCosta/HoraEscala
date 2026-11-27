@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Aro do Relógio / Escala -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,54m-26,0a26,26 0,1 1,52 0a26,26 0,1 1,-52 0"
+        android:strokeWidth="5.5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+    <!-- Marcadores de Escala (12h, 3h, 6h, 9h) -->
+    <path
+        android:fillColor="#99F6E4"
+        android:pathData="M52,22h4v6h-4zM80,52h6v4h-6zM52,80h4v6h-4zM22,52h6v4h-6z" />
+    <!-- Ponteiro de Horas e Minutos -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,38v16l11,7"
+        android:strokeWidth="5.5"
+        android:strokeColor="#99F6E4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Selo de Sincronização / Check Positivo V154 -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M73,73m-11,0a11,11 0,1 1,22 0a11,11 0,1 1,-22 0" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M68,73l3.5,3.5l7,-7"
+        android:strokeWidth="3.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>
