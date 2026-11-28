@@ -3,6 +3,7 @@ package br.com.pontosync.domain.repository
 import br.com.pontosync.domain.model.CompensationRequest
 import br.com.pontosync.domain.model.Holiday
 import br.com.pontosync.domain.model.TimeCardSheet
+import br.com.pontosync.domain.model.UserEmailProfile
 import kotlinx.coroutines.flow.Flow
 
 interface TimeCardRepository {
@@ -22,4 +23,9 @@ interface CompensationRepository {
     fun observeCompensations(): Flow<List<CompensationRequest>>
     suspend fun scheduleCompensation(request: CompensationRequest): Long
     suspend fun deleteCompensation(id: Long)
+}
+
+interface UserProfileRepository {
+    fun observeProfile(): Flow<UserEmailProfile>
+    suspend fun saveProfile(profile: UserEmailProfile)
 }

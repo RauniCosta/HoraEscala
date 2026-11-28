@@ -96,20 +96,20 @@ fun resolveVerbaVisualStyle(code: VerbaCode): VerbaVisualStyle {
         VerbaCode.V003 -> VerbaVisualStyle(
             icon = Icons.Default.AccessTime,
             badgeTitle = "V003 Salário",
-            containerColor = Color(0xFFE2E8F0),
-            contentColor = Color(0xFF1E293B)
+            containerColor = Color(0xFFECE8DF),
+            contentColor = Color(0xFF171614)
         )
         VerbaCode.C300 -> VerbaVisualStyle(
             icon = Icons.Default.EventAvailable,
             badgeTitle = "C300 Abonada",
-            containerColor = Color(0xFFE0E7FF),
-            contentColor = Color(0xFF3730A3)
+            containerColor = Color(0xFFE6EDF5),
+            contentColor = Color(0xFF1E4470)
         )
         VerbaCode.C503, VerbaCode.UNKNOWN -> VerbaVisualStyle(
             icon = Icons.Default.WorkOutline,
             badgeTitle = code.code,
-            containerColor = Color(0xFFE2E8F0),
-            contentColor = Color(0xFF334155)
+            containerColor = Color(0xFFECE8DF),
+            contentColor = Color(0xFF5A564E)
         )
     }
 }

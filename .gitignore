@@ -13,6 +13,7 @@ keystore/
 keystore.properties
 .kotlin/
 .docs/
+docs/
 release/
 *.apk
 *.aab

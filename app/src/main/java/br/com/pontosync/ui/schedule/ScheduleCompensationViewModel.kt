@@ -2,6 +2,7 @@ package br.com.pontosync.ui.schedule
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.pontosync.data.local.InMemoryUserProfileRepository
 import br.com.pontosync.domain.model.CompensationRequest
 import br.com.pontosync.domain.model.CompensationStatus
 import br.com.pontosync.domain.model.DailyScaleShift
@@ -9,9 +10,11 @@ import br.com.pontosync.domain.model.FixedScaleWeekdayResolver
 import br.com.pontosync.domain.model.Holiday
 import br.com.pontosync.domain.model.OverallBalanceReport
 import br.com.pontosync.domain.model.ScaleShiftPeriod
+import br.com.pontosync.domain.model.UserEmailProfile
 import br.com.pontosync.domain.repository.CompensationRepository
 import br.com.pontosync.domain.repository.HolidayRepository
 import br.com.pontosync.domain.repository.TimeCardRepository
+import br.com.pontosync.domain.repository.UserProfileRepository
 import br.com.pontosync.domain.usecase.CalculateHourBalanceUseCase
 import br.com.pontosync.domain.usecase.CoordinatorSharePayload
 import br.com.pontosync.domain.usecase.GenerateCoordinatorReportUseCase
@@ -20,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -33,7 +37,11 @@ data class ScheduleUiState(
     val hoursInput: String = "07",
     val minutesInput: String = "56",
     val justification: String = "Escala P1383 - Terça-feira (13:30 às 17:30 / 18:30 às 22:26)",
+    val employeeName: String = "",
+    val employeeRole: String = "",
     val coordinatorEmail: String = "",
+    val recipientGreeting: String = UserEmailProfile.DEFAULT_RECIPIENT_GREETING,
+    val additionalNote: String = "",
     val activeScaleCode: String = "P1383",
     val activeScaleLabel: String = "Escala P1383 (30h)",
     val selectedDayShifts: List<Pair<String, DailyScaleShift>> = emptyList(),
@@ -61,22 +69,38 @@ class ScheduleCompensationViewModel(
     private val compensationRepository: CompensationRepository,
     private val calculateHourBalanceUseCase: CalculateHourBalanceUseCase,
     private val scheduleCompensationUseCase: ScheduleCompensationUseCase,
-    private val generateCoordinatorReportUseCase: GenerateCoordinatorReportUseCase
+    private val generateCoordinatorReportUseCase: GenerateCoordinatorReportUseCase,
+    private val userProfileRepository: UserProfileRepository = InMemoryUserProfileRepository()
 ) : ViewModel() {
 
     private val formState = MutableStateFlow(ScheduleUiState())
+    private val customNameEdited = MutableStateFlow(false)
+    private val customRoleEdited = MutableStateFlow(false)
 
     val uiState: StateFlow<ScheduleUiState> = combine(
         formState,
         timeCardRepository.observeTimeCards(),
         holidayRepository.observeHolidaysForYear(2026),
-        compensationRepository.observeCompensations()
-    ) { form, sheets, holidays, compensations ->
+        compensationRepository.observeCompensations(),
+        userProfileRepository.observeProfile()
+    ) { form, sheets, holidays, compensations, profile ->
         val balance = calculateHourBalanceUseCase(sheets, compensations)
         val latestSheet = sheets.maxByOrNull { it.referenceYearMonth }
         val latestEmployee = latestSheet?.employee
-        val employeeName = latestEmployee?.employeeName ?: "Colaborador"
-        val role = latestEmployee?.role ?: "Monitor de Educacao Profissional - 30h"
+        val resolvedName = resolveField(
+            typed = form.employeeName,
+            wasEdited = customNameEdited.value,
+            saved = profile.employeeName,
+            fromSheet = latestEmployee?.employeeName.orEmpty()
+        )
+        val resolvedRole = resolveField(
+            typed = form.employeeRole,
+            wasEdited = customRoleEdited.value,
+            saved = profile.employeeRole,
+            fromSheet = latestEmployee?.role.orEmpty()
+        )
+        val resolvedEmail = form.coordinatorEmail.ifBlank { profile.coordinatorEmail }
+        val resolvedGreeting = form.recipientGreeting.ifBlank { profile.recipientGreeting }
         val scaleCode = latestSheet?.schedules?.firstOrNull()?.scaleCode ?: "P1383"
         val scaleHours = latestEmployee?.weeklyContractHours ?: 30
 
@@ -92,21 +116,27 @@ class ScheduleCompensationViewModel(
                     targetDate = date,
                     requestedMinutes = shift.workloadMinutes,
                     justification = "Escala $scaleCode - ${shift.scheduleDescription}",
-                    coordinatorEmail = form.coordinatorEmail,
+                    coordinatorEmail = resolvedEmail,
                     status = CompensationStatus.PENDING
                 )
             }
         }
 
         val reportPayload = generateCoordinatorReportUseCase(
-            employeeName = employeeName,
-            role = role,
+            employeeName = resolvedName,
+            role = resolvedRole,
             balanceReport = balance,
             requests = previewRequests,
-            coordinatorEmail = form.coordinatorEmail
+            coordinatorEmail = resolvedEmail,
+            recipientGreeting = resolvedGreeting,
+            additionalNote = form.additionalNote
         )
 
         form.copy(
+            employeeName = resolvedName,
+            employeeRole = resolvedRole,
+            coordinatorEmail = resolvedEmail,
+            recipientGreeting = resolvedGreeting,
             activeScaleCode = scaleCode,
             activeScaleLabel = "Escala $scaleCode (${scaleHours}h)",
             selectedDayShifts = dayShifts,
@@ -123,6 +153,17 @@ class ScheduleCompensationViewModel(
 
     init {
         syncHolidays(force = false)
+    }
+
+    private fun resolveField(
+        typed: String,
+        wasEdited: Boolean,
+        saved: String,
+        fromSheet: String
+    ): String {
+        if (wasEdited) return typed
+        if (saved.isNotBlank()) return saved
+        return fromSheet
     }
 
     fun changeCalendarMonth(offsetMonths: Long) {
@@ -192,8 +233,46 @@ class ScheduleCompensationViewModel(
         formState.update { it.copy(justification = value, feedbackMessage = null, isError = false) }
     }
 
+    fun updateEmployeeName(value: String) {
+        customNameEdited.value = true
+        formState.update { it.copy(employeeName = value, feedbackMessage = null, isError = false) }
+        persistProfileAsync()
+    }
+
+    fun updateEmployeeRole(value: String) {
+        customRoleEdited.value = true
+        formState.update { it.copy(employeeRole = value, feedbackMessage = null, isError = false) }
+        persistProfileAsync()
+    }
+
     fun updateCoordinatorEmail(value: String) {
         formState.update { it.copy(coordinatorEmail = value, feedbackMessage = null, isError = false) }
+        persistProfileAsync()
+    }
+
+    fun updateRecipientGreeting(value: String) {
+        formState.update { it.copy(recipientGreeting = value, feedbackMessage = null, isError = false) }
+        persistProfileAsync()
+    }
+
+    fun updateAdditionalNote(value: String) {
+        formState.update { it.copy(additionalNote = value, feedbackMessage = null, isError = false) }
+    }
+
+    private fun persistProfileAsync() {
+        val snap = uiState.value
+        val form = formState.value
+        viewModelScope.launch {
+            val current = userProfileRepository.observeProfile().first()
+            userProfileRepository.saveProfile(
+                current.copy(
+                    employeeName = if (customNameEdited.value) form.employeeName else snap.employeeName,
+                    employeeRole = if (customRoleEdited.value) form.employeeRole else snap.employeeRole,
+                    coordinatorEmail = form.coordinatorEmail.ifBlank { snap.coordinatorEmail },
+                    recipientGreeting = form.recipientGreeting.ifBlank { snap.recipientGreeting }
+                )
+            )
+        }
     }
 
     fun syncHolidays(force: Boolean = true) {

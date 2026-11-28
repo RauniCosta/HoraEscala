@@ -1,18 +1,17 @@
 # PontoSync Android - Status da Sessão (`STATUS.md`)
 
-- **Última Atualização:** 2026-11-10
-- **Estado Global:** LAYOUT `IMPECCABLE` NORMALIZADO E PRONTO PARA INSTALAÇÃO / GOOGLE PLAY (`BUILD SUCCESSFUL`)
-- **Melhorias de UX/UI Aplicadas (`impeccable`):**
-  1. **Aba 1 (`Saldo` / `DashboardScreen`):** Destaque imediato para o **Saldo Disponível (`+` ou `-`)**, seção dedicada **Compensações Agendadas** (com exclusão rápida e atalho para o calendário) e lista limpa de competências mensais.
-  2. **Aba 2 (`Importar` / `ImportScreen`):** Fluxo reduzido a **1 botão principal** (`"Selecionar PDF do Espelho de Ponto"`) com importação automática e seção **Conferência dos Espelhos Importados** (créditos/débitos e batidas diárias expansíveis).
-  3. **Aba 3 (`Agenda` / `ScheduleCompensationScreen`):** **Calendário Mensal Interativo** com seleção de múltiplos dias onde cada data selecionada aplica **automaticamente a carga horária fixa da escala daquele dia da semana** (`FixedScaleWeekdayResolver`: Segunda `07:56`, Terça `07:56`, Quarta `03:56`, Quinta `04:00`, Sexta `05:56` na `P1383`) e **montagem de e-mail simples e direto** informando a carga compensada de cada dia e o total.
+- **Última Atualização:** 2026-11-28
+- **Estado Global:** REDESIGN `IMPECCABLE` + MÓDULO DE JUSTIFICATIVA DE PONTO (`RVE0202R`) IMPLEMENTADOS E VALIDADOS (`BUILD SUCCESSFUL`)
+- **Redesign Visual & Nova Função Aplicados:**
+  1. **Sistema Visual & Tema (`Theme.kt`, `ImpeccableComponents.kt`):** Paleta editorial Papel Alabastro & Tinta Carbono (com Modo Escuro Obsidiana & Giz), superfícies *hairline* `1.dp` e tipografia Sans-Serif tabular (`tnum`).
+  2. **Chrome & Navegação (`MainActivity.kt`):** `enableEdgeToEdge()`, TopBar limpa e barra inferior com 4 abas (`Saldo`, `Importar`, `Agenda`, `Justificar`).
+  3. **Nova Aba `Justificar` (`JustificationScreen`, `JustificationViewModel`, `JustificationReportTextParser`, `JustificationRulesEngine`, `AndroidPdfBoxJustificationPdfService`):**
+     - Lê o PDF enviado pelo RH (`RVE0202R`, testado no arquivo real `docs/JUSTIFICATIVA PONTO_11.pdf`).
+     - Aplica automaticamente as regras: `Crédito`/`Débito` exigem `Motivo`; `Ímpar` exige `Motivo` + marcação(ões) faltante(s) (`1ªMar`..`8ªMar` com sugestão automática baseada na escala); `Falta` exige `Motivo` somente quando **anterior** à data de preenchimento (faltas futuras são ignoradas automaticamente).
+     - Sobrepõe os textos e marcações diretamente nas células originais do PDF do RH em `Dispatchers.IO` e permite **Compartilhar PDF preenchido** (`FileProvider`) ou **Salvar no aparelho** (`CreateDocument`).
+  4. **E-mails Multi-Usuário & Perfil Configurável (`UserEmailProfile`, `SharedPreferencesUserProfileRepository`, `GenerateCoordinatorReportUseCase`, `GenerateJustificationEmailUseCase`):**
+     - Removidos cargo/dados fixos de um colaborador específico; qualquer usuário pode configurar localmente seu **Nome**, **Cargo/Setor**, **E-mail da Coordenação**, **E-mail do RH** e **Saudação padrão** pelo ícone de perfil na barra superior ou diretamente no compositor das abas `Agenda` e `Justificar`.
 - **Artefatos Gerados e Assinados (`release/`):**
-  - **Instalador Direto para Celular (APK Release Assinado V1-V4):** `release/PontoSync-v1.0.0-release-instalador.apk`
-  - **Bundle Oficial Google Play Console (`.aab` Assinado):** `release/PontoSync-v1.0.0-googleplay.aab`
-  - **APK Debug Assinado:** `release/PontoSync-v1.0.0-debug.apk`
-- **Ativos Google Play (`playstore/`):**
-  - `playstore/PLAY_STORE_METADATA.md` (Ficha completa da loja e Data Safety)
-  - `playstore/PRIVACY_POLICY.md` (Política de Privacidade LGPD)
-  - `playstore/icon-512x512.png` (Ícone de alta resolução 512x512)
-  - `playstore/feature-graphic-1024x500.png` (Imagem de destaque 1024x500)
+  - **Instalador Direto para Celular (APK Release Assinado V1-V4):** `release/PontoSync-v1.1.0-release-instalador.apk`
+  - **Publicado em GitHub Releases:** tag `v1.1.0` (`RauniCosta/HoraEscala`)
 - **Bloqueios:** Nenhum.

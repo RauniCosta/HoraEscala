@@ -2,21 +2,28 @@ package br.com.pontosync.di
 
 import androidx.room.Room
 import br.com.pontosync.data.local.PontoSyncDatabase
+import br.com.pontosync.data.local.SharedPreferencesUserProfileRepository
+import br.com.pontosync.data.pdf.AndroidPdfBoxJustificationPdfService
 import br.com.pontosync.data.pdf.AndroidPdfBoxTextExtractor
+import br.com.pontosync.data.pdf.JustificationPdfService
 import br.com.pontosync.data.pdf.PdfTextExtractor
 import br.com.pontosync.data.remote.HolidayApiService
 import br.com.pontosync.data.repository.CompensationRepositoryImpl
 import br.com.pontosync.data.repository.HolidayRepositoryImpl
 import br.com.pontosync.data.repository.TimeCardRepositoryImpl
 import br.com.pontosync.domain.parser.EspelhoPontoTextParser
+import br.com.pontosync.domain.parser.JustificationReportTextParser
 import br.com.pontosync.domain.repository.CompensationRepository
 import br.com.pontosync.domain.repository.HolidayRepository
 import br.com.pontosync.domain.repository.TimeCardRepository
+import br.com.pontosync.domain.repository.UserProfileRepository
 import br.com.pontosync.domain.usecase.CalculateHourBalanceUseCase
 import br.com.pontosync.domain.usecase.GenerateCoordinatorReportUseCase
+import br.com.pontosync.domain.usecase.GenerateJustificationEmailUseCase
 import br.com.pontosync.domain.usecase.ScheduleCompensationUseCase
 import br.com.pontosync.ui.dashboard.DashboardViewModel
 import br.com.pontosync.ui.importer.ImportViewModel
+import br.com.pontosync.ui.justification.JustificationViewModel
 import br.com.pontosync.ui.schedule.ScheduleCompensationViewModel
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.viewModel
@@ -46,17 +53,22 @@ val appModule = module {
     }
 
     single<PdfTextExtractor> { AndroidPdfBoxTextExtractor(androidContext()) }
+    single<JustificationPdfService> { AndroidPdfBoxJustificationPdfService(androidContext()) }
     single { EspelhoPontoTextParser() }
+    single { JustificationReportTextParser() }
 
     single<TimeCardRepository> { TimeCardRepositoryImpl(get(), get(), get()) }
     single<HolidayRepository> { HolidayRepositoryImpl(get(), get()) }
     single<CompensationRepository> { CompensationRepositoryImpl(get()) }
+    single<UserProfileRepository> { SharedPreferencesUserProfileRepository(androidContext()) }
 
     factory { CalculateHourBalanceUseCase() }
     factory { ScheduleCompensationUseCase(get(), get()) }
     factory { GenerateCoordinatorReportUseCase() }
+    factory { GenerateJustificationEmailUseCase() }
 
     viewModel { DashboardViewModel(get(), get(), get()) }
     viewModel { ImportViewModel(get(), get()) }
-    viewModel { ScheduleCompensationViewModel(get(), get(), get(), get(), get(), get()) }
+    viewModel { ScheduleCompensationViewModel(get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { JustificationViewModel(get(), get(), get(), get()) }
 }

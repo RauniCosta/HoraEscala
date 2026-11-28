@@ -1,55 +1,63 @@
 package br.com.pontosync.ui.dashboard
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import br.com.pontosync.domain.model.CompensationRequest
 import br.com.pontosync.domain.model.DurationFormatter
+import br.com.pontosync.domain.model.OverallBalanceReport
 import br.com.pontosync.domain.model.TimeCardSheet
 import br.com.pontosync.domain.model.VerbaCode
-import br.com.pontosync.ui.theme.AmberDebitContainerLight
-import br.com.pontosync.ui.theme.AmberDebitLight
-import br.com.pontosync.ui.theme.EmeraldCreditContainerLight
-import br.com.pontosync.ui.theme.EmeraldCreditLight
-import br.com.pontosync.ui.theme.SlateCompensatedContainerLight
-import br.com.pontosync.ui.theme.SlateCompensatedLight
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-
-private val BR_DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy")
+import br.com.pontosync.ui.components.EditorialHairline
+import br.com.pontosync.ui.components.EditorialProportionStrip
+import br.com.pontosync.ui.components.EditorialSectionHeader
+import br.com.pontosync.ui.components.EditorialSheet
+import br.com.pontosync.ui.components.HumanDateFormatter
+import br.com.pontosync.ui.components.ImpeccableMotion
+import br.com.pontosync.ui.components.PrimaryInkButton
+import br.com.pontosync.ui.components.PunchLogList
+import br.com.pontosync.ui.theme.PontoSyncThemeDefaults
+import br.com.pontosync.ui.theme.TabularNumberStyle
 
 @Composable
 fun DashboardScreen(
@@ -61,310 +69,459 @@ fun DashboardScreen(
     onNavigateToImport: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val report = uiState.balanceReport
     val haptic = LocalHapticFeedback.current
-    val isPositive = report.availableMinutesToSchedule >= 0
+    val latestSheet = uiState.sheets.firstOrNull()
+    val scaleTag = latestSheet?.let { sheet ->
+        val code = sheet.schedules.firstOrNull()?.scaleCode ?: "P1383"
+        "$code · ${sheet.employee.weeklyContractHours}h"
+    }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp)
+    ) {
+        item {
+            BalanceEditorialHero(
+                report = uiState.balanceReport,
+                scaleTag = scaleTag,
+                hasSheets = uiState.sheets.isNotEmpty(),
+                onPrimaryAction = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (uiState.sheets.isEmpty()) onNavigateToImport() else onNavigateToSchedule()
+                }
+            )
+        }
+
+        item {
+            ScheduledCompensationsSection(
+                compensations = uiState.scheduledCompensations,
+                onDeleteCompensation = { id ->
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onDeleteCompensation(id)
+                }
+            )
+        }
+
+        item {
+            CompetenciesLedgerSection(
+                sheets = uiState.sheets,
+                expandedYearMonth = uiState.expandedYearMonth,
+                onToggleMonth = { ym ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleMonth(ym)
+                },
+                onDeleteMonth = { ym ->
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onDeleteMonth(ym)
+                },
+                onNavigateToImport = onNavigateToImport
+            )
+        }
+
+        item {
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun BalanceEditorialHero(
+    report: OverallBalanceReport,
+    scaleTag: String?,
+    hasSheets: Boolean,
+    onPrimaryAction: () -> Unit
+) {
+    val palette = PontoSyncThemeDefaults.palette
+    val isPositive = report.availableMinutesToSchedule >= 0
+    val statusAccent = if (isPositive) palette.credit else palette.debit
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. SALDO TOTAL (+ OU -) LIMPO E OBJETIVO
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isPositive) EmeraldCreditContainerLight else AmberDebitContainerLight
-                )
-            ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = if (isPositive) "SALDO POSITIVO DISPONÍVEL" else "SALDO NEGATIVO A REPOR",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isPositive) EmeraldCreditLight else AmberDebitLight
-                    )
-
-                    Text(
-                        text = report.formattedAvailableBalance,
-                        style = MaterialTheme.typography.displayMedium,
-                        color = if (isPositive) EmeraldCreditLight else AmberDebitLight
-                    )
-
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 4.dp),
-                        color = (if (isPositive) EmeraldCreditLight else AmberDebitLight).copy(alpha = 0.2f)
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text(
-                                text = "Saldo nos Espelhos",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isPositive) EmeraldCreditLight else AmberDebitLight
-                            )
-                            Text(
-                                text = report.formattedNetSheetBalance,
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = if (isPositive) EmeraldCreditLight else AmberDebitLight
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = "Total Agendado",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlateCompensatedLight
-                            )
-                            Text(
-                                text = "-${DurationFormatter.formatUnsignedMinutes(report.plannedCompensationMinutes)}",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = SlateCompensatedLight
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. O QUE TEM AGENDADO
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Compensações Agendadas",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Surface(
-                            color = SlateCompensatedContainerLight,
-                            contentColor = SlateCompensatedLight,
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Text(
-                                text = "${uiState.scheduledCompensations.size} dia(s)",
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    if (uiState.scheduledCompensations.isEmpty()) {
-                        Text(
-                            text = "Nenhuma compensação agendada no momento.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        uiState.scheduledCompensations.forEach { req ->
-                            val brDate = runCatching { LocalDate.parse(req.targetDate).format(BR_DATE_FMT) }
-                                .getOrDefault(req.targetDate)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "$brDate • -${DurationFormatter.formatUnsignedMinutes(req.requestedMinutes)}",
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    )
-                                    Text(
-                                        text = req.justification,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onDeleteCompensation(req.id)
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.DeleteOutline,
-                                        contentDescription = "Remover agendamento"
-                                    )
-                                }
-                            }
-                            HorizontalDivider()
-                        }
-                    }
-
-                    Button(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onNavigateToSchedule()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                    ) {
-                        Icon(Icons.Default.CalendarMonth, contentDescription = null)
-                        Text(
-                            text = " Agendar no Calendário",
-                            modifier = Modifier.padding(start = 6.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3. RESUMO LIMPO DOS ESPELHOS IMPORTADOS
-        item {
+        Column(
+            modifier = Modifier.semantics(mergeDescendants = true) {},
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .background(statusAccent, CircleShape)
+                    )
+                    Text(
+                        text = if (isPositive) "Saldo disponível" else "Saldo a repor",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.inkSecondary,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                if (scaleTag != null) {
+                    Text(
+                        text = scaleTag,
+                        style = MaterialTheme.typography.labelMedium.merge(TabularNumberStyle),
+                        color = palette.inkMuted
+                    )
+                }
+            }
+
+            Text(
+                text = report.formattedAvailableBalance,
+                style = MaterialTheme.typography.displayLarge,
+                color = if (isPositive) palette.inkPrimary else palette.debit
+            )
+        }
+
+        if (report.totalCreditMinutesV154 > 0) {
+            EditorialProportionStrip(report = report)
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Espelhos Importados (${uiState.sheets.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    text = "Nos espelhos",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.inkMuted
                 )
-                if (uiState.sheets.isEmpty()) {
-                    OutlinedButton(onClick = onNavigateToImport) {
-                        Text("Importar PDF")
+                Text(
+                    text = report.formattedNetSheetBalance,
+                    style = MaterialTheme.typography.titleMedium.merge(TabularNumberStyle),
+                    color = palette.inkPrimary
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(28.dp)
+                    .background(palette.hairline)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 16.dp)
+            ) {
+                Text(
+                    text = "Agendado",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.inkMuted
+                )
+                Text(
+                    text = if (report.plannedCompensationMinutes > 0) {
+                        "-${DurationFormatter.formatUnsignedMinutes(report.plannedCompensationMinutes)}"
+                    } else {
+                        "00:00"
+                    },
+                    style = MaterialTheme.typography.titleMedium.merge(TabularNumberStyle),
+                    color = if (report.plannedCompensationMinutes > 0) palette.scheduled else palette.inkPrimary
+                )
+            }
+        }
+
+        PrimaryInkButton(
+            text = if (hasSheets) "Agendar compensação" else "Importar primeiro espelho",
+            icon = if (hasSheets) Icons.Outlined.CalendarToday else Icons.Outlined.Description,
+            onClick = onPrimaryAction
+        )
+    }
+}
+
+@Composable
+private fun ScheduledCompensationsSection(
+    compensations: List<CompensationRequest>,
+    onDeleteCompensation: (Long) -> Unit
+) {
+    val palette = PontoSyncThemeDefaults.palette
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        EditorialSectionHeader(
+            title = "Compensações agendadas",
+            trailing = {
+                if (compensations.isNotEmpty()) {
+                    val countLabel = if (compensations.size == 1) "1 dia" else "${compensations.size} dias"
+                    Text(
+                        text = countLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.scheduled
+                    )
+                }
+            }
+        )
+
+        EditorialSheet {
+            if (compensations.isEmpty()) {
+                Text(
+                    text = "Nenhuma folga agendada. Escolha os dias na aba Agenda para abater do saldo.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.inkSecondary,
+                    modifier = Modifier.padding(16.dp)
+                )
+            } else {
+                compensations.forEachIndexed { index, req ->
+                    ScheduledCompensationRow(
+                        request = req,
+                        onDelete = { onDeleteCompensation(req.id) }
+                    )
+                    if (index < compensations.lastIndex) {
+                        EditorialHairline(modifier = Modifier.padding(horizontal = 16.dp))
                     }
                 }
             }
         }
+    }
+}
 
-        items(uiState.sheets, key = { it.referenceYearMonth }) { sheet ->
-            CompactMonthCard(
-                sheet = sheet,
-                isExpanded = uiState.expandedYearMonth == sheet.referenceYearMonth,
-                onToggleExpand = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleMonth(sheet.referenceYearMonth)
-                },
-                onDelete = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onDeleteMonth(sheet.referenceYearMonth)
-                }
+@Composable
+private fun ScheduledCompensationRow(
+    request: CompensationRequest,
+    onDelete: () -> Unit
+) {
+    val palette = PontoSyncThemeDefaults.palette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .background(palette.scheduledWash, RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = HumanDateFormatter.formatShortDate(request.targetDate),
+                style = MaterialTheme.typography.labelMedium.merge(TabularNumberStyle),
+                color = palette.scheduled,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = HumanDateFormatter.formatShortWeekday(request.targetDate),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = palette.inkPrimary
+            )
+            Text(
+                text = request.justification,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.inkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Text(
+            text = "-${DurationFormatter.formatUnsignedMinutes(request.requestedMinutes)}",
+            style = MaterialTheme.typography.titleMedium.merge(TabularNumberStyle),
+            color = palette.scheduled
+        )
+        IconButton(onClick = onDelete) {
+            Icon(
+                imageVector = Icons.Outlined.DeleteOutline,
+                contentDescription = "Remover agendamento",
+                tint = palette.inkMuted,
+                modifier = Modifier.size(20.dp)
             )
         }
     }
 }
 
 @Composable
-private fun CompactMonthCard(
+private fun CompetenciesLedgerSection(
+    sheets: List<TimeCardSheet>,
+    expandedYearMonth: String?,
+    onToggleMonth: (String) -> Unit,
+    onDeleteMonth: (String) -> Unit,
+    onNavigateToImport: () -> Unit
+) {
+    val palette = PontoSyncThemeDefaults.palette
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        EditorialSectionHeader(
+            title = "Competências",
+            trailing = {
+                if (sheets.isNotEmpty()) {
+                    Text(
+                        text = "${sheets.size} ${if (sheets.size == 1) "mês" else "meses"}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.inkMuted
+                    )
+                }
+            }
+        )
+
+        EditorialSheet {
+            if (sheets.isEmpty()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Nenhum espelho importado ainda.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.inkSecondary
+                    )
+                    TextButton(
+                        onClick = onNavigateToImport,
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text(
+                            text = "Ir para Importar",
+                            color = palette.credit,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            } else {
+                sheets.forEachIndexed { index, sheet ->
+                    CompetencyLedgerRow(
+                        sheet = sheet,
+                        isExpanded = expandedYearMonth == sheet.referenceYearMonth,
+                        onToggle = { onToggleMonth(sheet.referenceYearMonth) },
+                        onDelete = { onDeleteMonth(sheet.referenceYearMonth) }
+                    )
+                    if (index < sheets.lastIndex) {
+                        EditorialHairline(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompetencyLedgerRow(
     sheet: TimeCardSheet,
     isExpanded: Boolean,
-    onToggleExpand: () -> Unit,
+    onToggle: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val palette = PontoSyncThemeDefaults.palette
+    val v003 = sheet.minutesForVerba(VerbaCode.V003)
     val v154 = sheet.minutesForVerba(VerbaCode.V154)
     val d036 = sheet.minutesForVerba(VerbaCode.D036)
     val c502 = sheet.minutesForVerba(VerbaCode.C502)
     val net = v154 - d036 - c502
-    val isPositive = net >= 0
     val scaleCode = sheet.schedules.firstOrNull()?.scaleCode ?: "P1383"
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize(),
-        shape = RoundedCornerShape(14.dp)
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = HumanDateFormatter.formatYearMonth(sheet.referenceYearMonth),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.inkPrimary
+                )
+                Text(
+                    text = "Escala $scaleCode · Extras +${DurationFormatter.formatUnsignedMinutes(v154)}",
+                    style = MaterialTheme.typography.bodySmall.merge(TabularNumberStyle),
+                    color = palette.inkSecondary
+                )
+            }
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Mês ${sheet.referenceYearMonth}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Escala $scaleCode (${sheet.employee.weeklyContractHours}h) • Extra +${DurationFormatter.formatUnsignedMinutes(v154)} | Débito -${DurationFormatter.formatUnsignedMinutes(d036 + c502)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Text(
+                    text = DurationFormatter.formatSignedMinutes(net),
+                    style = MaterialTheme.typography.titleMedium.merge(TabularNumberStyle),
+                    color = if (net >= 0) palette.credit else palette.debit
+                )
+                Icon(
+                    imageVector = if (isExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = if (isExpanded) "Recolher detalhes" else "Expandir detalhes",
+                    tint = palette.inkMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = isExpanded,
+            enter = expandVertically(tween(ImpeccableMotion.STANDARD_MS, easing = ImpeccableMotion.StandardEasing)) +
+                fadeIn(tween(ImpeccableMotion.FAST_MS)),
+            exit = shrinkVertically(tween(ImpeccableMotion.FAST_MS, easing = ImpeccableMotion.StandardEasing)) +
+                fadeOut(tween(ImpeccableMotion.FAST_MS))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.surfaceSubtle.copy(alpha = 0.45f))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    InlineVerbaCell("V003", DurationFormatter.formatUnsignedMinutes(v003))
+                    InlineVerbaCell("V154", "+${DurationFormatter.formatUnsignedMinutes(v154)}")
+                    InlineVerbaCell("D036", "-${DurationFormatter.formatUnsignedMinutes(d036)}")
+                    InlineVerbaCell("C502", "-${DurationFormatter.formatUnsignedMinutes(c502)}")
                 }
-                Surface(
-                    color = if (isPositive) EmeraldCreditContainerLight else AmberDebitContainerLight,
-                    contentColor = if (isPositive) EmeraldCreditLight else AmberDebitLight,
-                    shape = RoundedCornerShape(8.dp)
+                EditorialHairline()
+                PunchLogList(punches = sheet.dailyPunches)
+                EditorialHairline()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = DurationFormatter.formatSignedMinutes(net),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold
-                        )
+                        text = "${sheet.dailyPunches.size} dias registrados",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkMuted
                     )
-                }
-                IconButton(onClick = onToggleExpand) {
-                    Icon(
-                        imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = "Detalhes"
-                    )
-                }
-            }
-
-            AnimatedVisibility(visible = isExpanded) {
-                Column(modifier = Modifier.padding(top = 10.dp)) {
-                    HorizontalDivider()
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    TextButton(
+                        onClick = onDelete,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = "Batidas registradas (${sheet.dailyPunches.size} dias)",
+                            text = "Remover mês",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        IconButton(onClick = onDelete) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = "Excluir mês")
-                        }
-                    }
-                    sheet.dailyPunches.forEach { punch ->
-                        val times = punch.allPunches.joinToString("  ").ifEmpty { "—" }
-                        val obs = if (punch.observation.isNotBlank()) " (${punch.observation})" else ""
-                        Text(
-                            text = "${punch.date} ${punch.dayOfWeek} [${punch.dayType}]  $times$obs",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            modifier = Modifier.padding(vertical = 2.dp)
+                            color = palette.debit
                         )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun InlineVerbaCell(code: String, value: String) {
+    val palette = PontoSyncThemeDefaults.palette
+    Column {
+        Text(
+            text = code,
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.inkMuted
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall.merge(TabularNumberStyle),
+            fontWeight = FontWeight.SemiBold,
+            color = palette.inkPrimary
+        )
     }
 }

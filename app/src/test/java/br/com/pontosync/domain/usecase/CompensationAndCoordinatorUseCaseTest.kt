@@ -150,4 +150,59 @@ class CompensationAndCoordinatorUseCaseTest {
         assertTrue(payload.body.contains("04:00"))
         assertTrue(payload.body.contains("+06:41"))
     }
+
+    @Test
+    fun `deve estruturar email generico para qualquer usuario sem nome ou cargo fixos`() {
+        val emptyReport = OverallBalanceReport(
+            months = emptyList(),
+            totalNormalMinutesV003 = 0,
+            totalCreditMinutesV154 = 0,
+            totalNightMinutesV171 = 0,
+            totalDelayMinutesD036 = 0,
+            totalCompensatedMinutesC502 = 0,
+            totalNetSheetMinutes = 0,
+            plannedCompensationMinutes = 0,
+            availableMinutesToSchedule = 0
+        )
+
+        val genericPayload = reportUseCase(
+            employeeName = "",
+            role = "",
+            balanceReport = emptyReport,
+            requests = emptyList(),
+            coordinatorEmail = "",
+            recipientGreeting = "Gestão",
+            additionalNote = "Fico à disposição."
+        )
+        assertEquals("Solicitação de Compensação de Horas", genericPayload.subject)
+        assertTrue(genericPayload.body.contains("Olá, Gestão,"))
+        assertTrue(genericPayload.body.contains("Observação: Fico à disposição."))
+        assertTrue(genericPayload.body.contains("[Seu nome]"))
+        assertTrue(!genericPayload.body.contains("()"))
+
+        val namedOnlyPayload = reportUseCase(
+            employeeName = "Maria Silva",
+            role = "",
+            balanceReport = emptyReport,
+            requests = emptyList(),
+            coordinatorEmail = "gestao@empresa.com"
+        )
+        assertEquals("Compensação de Horas - Maria Silva", namedOnlyPayload.subject)
+        assertEquals("gestao@empresa.com", namedOnlyPayload.recipientEmail)
+        assertTrue(namedOnlyPayload.body.contains("• Colaborador: Maria Silva\n"))
+        assertTrue(!namedOnlyPayload.body.contains("()"))
+
+        val justificationEmailUseCase = GenerateJustificationEmailUseCase()
+        val justPayload = justificationEmailUseCase(
+            employeeName = "Carlos Souza",
+            employeeRole = "Analista",
+            periodLabel = "01/11/2026 a 30/11/2026",
+            justifiedCount = 5,
+            recipientEmail = "rh@empresa.com"
+        )
+        assertEquals("rh@empresa.com", justPayload.recipientEmail)
+        assertEquals("Justificativa de Ponto (01/11/2026 a 30/11/2026) - Carlos Souza", justPayload.subject)
+        assertTrue(justPayload.body.contains("Carlos Souza (Analista)"))
+        assertTrue(justPayload.body.contains("Ocorrências justificadas: 5"))
+    }
 }

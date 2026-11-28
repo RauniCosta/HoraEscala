@@ -1,45 +1,43 @@
 # PontoSync Android - UI Compose & Motion (`DESIGN.md`)
 
-## 1. Diretriz Visual (`Impeccable` — Destilado, Limpo e Objetivo)
-O **PontoSync** segue o princípio **Clean-Slate / Destilado**: zero poluição visual, no máximo 3 tamanhos de fonte por tela, agrupamento por proximidade e **uma única ação primária por tela**.
+## 1. Direção Visual (`Impeccable` — Caderno de Ponto / Papel & Tinta)
+O **PontoSync** abandona padrões genéricos de templates Material/Tailwind (caixas pastéis grandes, pilhas de cards iguais, excesso de monospace e botões coloridos concorrentes) em favor de uma estética **editorial tátil** inspirada em cadernetas de controle e relojoaria suíça:
 
-- **Cores Semânticas Diretas:**
-  - **Saldo Positivo (`+`):** Verde Esmeralda (`#0F766E` / fundo `#CCFBF1`)
-  - **Saldo Negativo (`-`):** Âmbar / Vermelho Alerta (`#B45309` / fundo `#FEF3C7`)
-  - **Agendado / Escala:** Azul Ardósia (`#1D4ED8` / fundo `#DBEAFE`)
-  - **Feriado / DSR (Bloqueado no Calendário):** Cinza/Roxo suave (`#6D28D9` / `#EDE9FE`)
+- **Superfícies (Claro — Papel Alabastro & Algodão / Escuro — Obsidiana & Giz):**
+  - **Canvas:** `#F6F4EF` (claro) / `#121110` (escuro)
+  - **Superfície plana (`EditorialSheet`):** `#FFFDF9` / `#1C1B18` com borda *hairline* `1.dp` (`#DFDAD0` / `#2E2C27`) e zero sombra artificial (`shadowElevation = 0.dp`).
+  - **Ação primária (`PrimaryInkButton`):** Tinta Carbono `#171614` com texto `#FFFDF9` (claro) e Marfim `#F2EFE9` com texto `#141311` (escuro) — **uma única ação primária por tela**.
+- **Cores Semânticas de Tinta (WCAG 2.1 AA $\ge 4.5:1$ em Claro e Escuro):**
+  - **Crédito / Saldo Positivo (`V154`):** Pinho Botânico `#165B43` (wash `#E5F0EB`) | Dark `#6EE7B7` (`#132E24`)
+  - **Débito / Alerta (`D036`):** Terracota `#A13D22` (wash `#F8EAE5`) | Dark `#F29B82` (`#351B14`)
+  - **Agendado / Compensado (`C502`):** Azul Prússia `#1E4470` (wash `#E6EDF5`) | Dark `#8CB8E8` (`#16263A`)
+  - **Feriado / Ad. Noturno (`V171`):** Ameixa `#5B3A7A` (wash `#EFEAF4`) | Dark `#C3A6E0` (`#271C33`)
+- **Tipografia & Linguagem Humana:**
+  - Números de destaque em **Sans-Serif proporcional com algarismos tabulares** (`fontFeatureSettings = "tnum"`), *tracking* negativo (`-1.8.sp` no `displayLarge`), reservando `FontFamily.Monospace` apenas para a coluna de batidas diárias (`PunchLogList`).
+  - Datas e competências humanizadas em português (`Setembro 2026`, `17 nov`), sem códigos ISO crus (`Mês 2026-09`) nem títulos robotizados numerados.
+- **Navegação & Motion (`motion-check`):**
+  - `enableEdgeToEdge()`, barra superior limpa no próprio canvas e barra inferior minimalista com filete superior `1.dp`, ícones `Outlined`/`Filled` e indicador superior discreto (`22.dp × 2.5.dp`).
+  - Transições rápidas e contidas (`150ms` crossfade entre abas, `200ms` `FastOutSlowInEasing` em expansões inline).
 
 ---
 
-## 2. Estrutura Simplificada das 3 Telas
+## 2. Anatomia das 3 Telas
 
 ### 2.1 Aba 1: Saldo (`DashboardScreen`)
-Responde imediatamente a duas perguntas: **"Qual meu saldo total (+ ou -)?"** e **"O que tenho agendado?"**
-1. **Card Principal de Saldo:**
-   - Exibe o **Saldo Disponível (`+48:12` ou `-02:00`)** em fonte grande tabular e um rótulo claro (`SALDO POSITIVO PARA COMPENSAR` ou `SALDO NEGATIVO`).
-   - Linha resumo em duas colunas: `Saldo nos Espelhos` vs. `Total Agendado`.
-2. **Seção "Agendado para Compensar":**
-   - Lista direta de cada data agendada, turno da escala, horas abatidas e botão de excluir.
-3. **Seção "Espelhos Importados" (Compacta):**
-   - Lista enxuta por mês (`09/2026 • Saldo +10:41`), expansível ao toque para conferência de verbas (`V003`, `V154`, `D036`, `C502`) e batidas.
+1. **Hero Editorial Direto no Canvas:** Indicador semântico discreto (`Saldo disponível` / `Saldo a repor`) + escala ativa, valor monumental em `displayLarge` (`+48:12`), filete proporcional de `5.dp` (`EditorialProportionStrip`), linha aberta em 2 colunas (`Nos espelhos` | `Agendado`) e botão primário único (`Agendar compensação` ou `Importar primeiro espelho`).
+2. **Compensações Agendadas:** Lista única em `EditorialSheet` com selo de data (`17 nov`), dia da semana/turno, débito tabular (`-07:56`) e remoção tátil.
+3. **Competências:** Tabela agrupada em uma única `EditorialSheet` com divisórias *hairline* (sem pilha de cards soltos), expansão inline suave com resumo das verbas (`V003`, `V154`, `D036`, `C502`), batidas (`PunchLogList`) e ação discreta de remoção.
 
 ### 2.2 Aba 2: Importar (`ImportScreen`)
-1. **Um Único Botão Primário:**
-   - Botão grande `"Selecionar PDF do Espelho de Ponto"` (que lê, extrai e já salva automaticamente a competência).
-   - Atalho discreto para carregar os 5 PDFs de demonstração caso a lista esteja vazia.
-2. **Conferência do que foi Importado:**
-   - Card limpo mostrando o último espelho processado e a lista de todas as competências importadas com resumo de `Horas Extras (V154)`, `Atrasos (D036)`, `Compensado (C502)` e `Saldo Líquido`, mais conferência das marcações diárias.
+1. **Dropzone Tátil com Borda Tracejada (`PdfImportDropzone`):** Superfície em papel algodão com traço fino (`PathEffect.dashPathEffect`), botão primário único (`Selecionar PDF`) e atalho discreto para os 5 espelhos de exemplo quando vazio.
+2. **Conferência dos Espelhos:** Lista agrupada em `EditorialSheet` com grade **2×2** de verbas (evita quebras de texto em telas estreitas) e conferência expansível das batidas diárias.
 
-### 2.3 Aba 3: Calendário de Compensação (`ScheduleCompensationScreen`)
-1. **Calendário Mensal Interativo:**
-   - Grade visual (`Dom` a `Sáb`) com navegação entre meses (`< Novembro 2026 >`).
-   - Toque simples para selecionar um ou mais dias úteis de compensação.
-   - Domingos (`DSR`), Sábados (`COM`) e Feriados aparecem marcados e desabilitados.
-2. **Período seguindo a Escala:**
-   - Seleção em 1 toque do período conforme a escala do colaborador (`P0032` / `P1383`):
-     - `Tarde: 13:30 às 17:30 (04:00)`
-     - `Noite: 18:30 às 22:26 (03:56)`
-     - `Sexta: 16:15 às 22:26 (05:56)`
-     - `Integral: 13:30 às 22:26 (07:56)`
-3. **Montagem do E-mail Simples:**
-   - Card objetivo mostrando o texto curto e direto com os **dias selecionados**, o **período da escala** e a **carga horária total compensada**, acompanhado do botão único `"Salvar Agendamento e Enviar E-mail"`.
+### 2.3 Aba 3: Agenda (`ScheduleCompensationScreen`)
+1. **Topo Aberto no Canvas:** Título + escala à esquerda e `Saldo livre` tabular à direita.
+2. **Calendário Suíço Mensal (`EditorialCalendarMonth`):** Cabeçalho limpo (`Novembro 2026` à esquerda, setas à direita), células leves com carga horária discreta, dia selecionado em Tinta Carbono (`actionPrimary`), já agendados em Azul Prússia e feriados em Ameixa.
+3. **Faixa Semanal Fixa + Dias Selecionados + Prévia Recolhível:** Tira compacta de referência da escala (`Seg` a `Sex`), lista de dias escolhidos com **saldo estimado após compensar**, prévia recolhível do e-mail com filete lateral e **uma única ação primária** (`Confirmar e enviar e-mail`) + ação secundária textual (`Apenas salvar na agenda`).
+
+### 2.4 Aba 4: Justificar (`JustificationScreen`)
+1. **Importação do Relatório do RH (`RVE0202R`):** Dropzone tátil tracejada (`Selecionar PDF do RH`) e resumo claro das regras oficiais (`Crédito / Débito` → Motivo; `Ímpar` → Motivo + Marcação faltante `1ªMar`..`8ªMar`; `Falta` → apenas anteriores à data de preenchimento).
+2. **Data de Preenchimento & Progresso:** Seletor editorial de data (`< 28/11/2026 >`) que recalcula automaticamente quais faltas são anteriores (obrigatórias) e quais são futuras (ignoradas em seção separada), acompanhado de barra fina de progresso (`completed/required`).
+3. **Preenchimento Inline & Exportação no PDF Original:** Lista única em `EditorialSheet` com edição expansível (chips de motivo rápido, sugestão automática do slot faltante em `Ímpar` baseada na escala do documento e máscara `HH:MM`), gerando o PDF oficial preenchido via PDFBox com ação primária `Compartilhar PDF preenchido` (`FileProvider`) + `Salvar PDF no aparelho`.

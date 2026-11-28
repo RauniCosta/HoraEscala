@@ -3,10 +3,14 @@ package br.com.pontosync.ui.components
 import br.com.pontosync.domain.model.DeveloperProfile
 import br.com.pontosync.domain.model.VerbaCode
 import br.com.pontosync.ui.theme.AmberDebitLight
+import br.com.pontosync.ui.theme.DarkPontoSyncPalette
 import br.com.pontosync.ui.theme.EmeraldCreditLight
+import br.com.pontosync.ui.theme.LightPontoSyncPalette
 import br.com.pontosync.ui.theme.PurpleHolidayLight
 import br.com.pontosync.ui.theme.SlateCompensatedLight
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -40,6 +44,27 @@ class ProMaxComponentsTest {
         assertEquals("contato@pontosync.example", DeveloperProfile.DEVELOPER_EMAIL)
         assertEquals("https://github.com/RauniCosta/HoraEscala", DeveloperProfile.DEVELOPER_GITHUB)
         assertEquals("br.com.pontosync", DeveloperProfile.APPLICATION_ID)
-        assertEquals("1.0.0", DeveloperProfile.VERSION_NAME)
+        assertEquals("1.1.0", DeveloperProfile.VERSION_NAME)
+    }
+
+    @Test
+    fun `HumanDateFormatter deve formatar competencias e datas em portugues natural`() {
+        assertEquals("Setembro 2026", HumanDateFormatter.formatYearMonth("2026-09"))
+        assertEquals("Novembro 2026", HumanDateFormatter.formatYearMonth("2026-11"))
+        assertEquals("17/11/2026", HumanDateFormatter.formatBrDate("2026-11-17"))
+        assertTrue(HumanDateFormatter.formatShortDate("2026-11-17").startsWith("17 "))
+        assertTrue(HumanDateFormatter.formatShortWeekday("2026-11-17").isNotBlank())
+    }
+
+    @Test
+    fun `paletas claro e escuro devem manter tokens distintos e coerentes`() {
+        assertFalse(LightPontoSyncPalette.isDark)
+        assertTrue(DarkPontoSyncPalette.isDark)
+        assertNotEquals(LightPontoSyncPalette.canvas, DarkPontoSyncPalette.canvas)
+        assertNotEquals(LightPontoSyncPalette.actionPrimary, DarkPontoSyncPalette.actionPrimary)
+        assertEquals(EmeraldCreditLight, LightPontoSyncPalette.credit)
+        assertEquals(AmberDebitLight, LightPontoSyncPalette.debit)
+        assertEquals(SlateCompensatedLight, LightPontoSyncPalette.scheduled)
+        assertEquals(PurpleHolidayLight, LightPontoSyncPalette.holiday)
     }
 }
