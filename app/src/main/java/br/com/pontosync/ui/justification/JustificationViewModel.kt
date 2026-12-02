@@ -2,18 +2,21 @@ package br.com.pontosync.ui.justification
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.pontosync.data.local.InMemoryJustificationHistoryRepository
 import br.com.pontosync.data.local.InMemoryUserProfileRepository
 import br.com.pontosync.data.pdf.JustificationPdfService
 import br.com.pontosync.domain.model.JustificationDocument
+import br.com.pontosync.domain.model.JustificationFortnight
 import br.com.pontosync.domain.model.JustificationRow
 import br.com.pontosync.domain.model.JustificationType
 import br.com.pontosync.domain.model.JustificationValidationSummary
-import br.com.pontosync.domain.model.UserEmailProfile
 import br.com.pontosync.domain.parser.JustificationReportTextParser
+import br.com.pontosync.domain.repository.JustificationHistoryRepository
 import br.com.pontosync.domain.repository.UserProfileRepository
 import br.com.pontosync.domain.usecase.CoordinatorSharePayload
 import br.com.pontosync.domain.usecase.GenerateJustificationEmailUseCase
 import br.com.pontosync.domain.usecase.JustificationRulesEngine
+import br.com.pontosync.ui.components.HumanDateFormatter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +29,8 @@ data class JustificationUiState(
     val document: JustificationDocument? = null,
     val hasOriginalPdf: Boolean = false,
     val fillDateIso: String = LocalDate.now().toString(),
+    val selectedFortnight: JustificationFortnight = JustificationFortnight.FIRST,
+    val firstFortnightCutoffIso: String? = null,
     val expandedRowDate: String? = null,
     val senderName: String = "",
     val senderRole: String = "",
@@ -39,20 +44,43 @@ data class JustificationUiState(
         completedCount = 0,
         pendingCount = 0,
         ignoredFutureAbsencesCount = 0,
-        isReadyToExport = false
+        isReadyToExport = false,
+        skippedFirstFortnightCount = 0
     )
 ) {
     val fillDate: LocalDate
         get() = runCatching { LocalDate.parse(fillDateIso) }.getOrElse { LocalDate.now() }
 
+    val firstFortnightCutoff: LocalDate?
+        get() = firstFortnightCutoffIso?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+
     val requiredRows: List<JustificationRow>
         get() = document?.rows?.filter {
-            JustificationRulesEngine.requiresJustification(it, fillDate)
+            JustificationRulesEngine.requiresJustification(
+                row = it,
+                fillDate = fillDate,
+                fortnight = selectedFortnight,
+                firstFortnightCutoff = firstFortnightCutoff
+            )
         }.orEmpty()
 
     val ignoredFutureAbsences: List<JustificationRow>
         get() = document?.rows?.filter {
-            JustificationRulesEngine.isFutureAbsence(it, fillDate)
+            JustificationRulesEngine.isFutureAbsence(
+                row = it,
+                fillDate = fillDate,
+                fortnight = selectedFortnight,
+                firstFortnightCutoff = firstFortnightCutoff
+            )
+        }.orEmpty()
+
+    val skippedFirstFortnightRows: List<JustificationRow>
+        get() = document?.rows?.filter {
+            JustificationRulesEngine.isCoveredByFirstFortnight(
+                row = it,
+                fortnight = selectedFortnight,
+                firstFortnightCutoff = firstFortnightCutoff
+            )
         }.orEmpty()
 }
 
@@ -61,6 +89,7 @@ class JustificationViewModel(
     private val parser: JustificationReportTextParser = JustificationReportTextParser(),
     private val userProfileRepository: UserProfileRepository = InMemoryUserProfileRepository(),
     private val generateJustificationEmailUseCase: GenerateJustificationEmailUseCase = GenerateJustificationEmailUseCase(),
+    private val historyRepository: JustificationHistoryRepository = InMemoryJustificationHistoryRepository(),
     initialFillDate: LocalDate = LocalDate.now()
 ) : ViewModel() {
 
@@ -99,21 +128,39 @@ class JustificationViewModel(
                             originalPdfBytes = pdfBytes
                             val fillDate = _uiState.value.fillDate
                             val enrichedDoc = prePopulateImparSlots(parsedDoc)
-                            val validation = JustificationRulesEngine.validateDocument(enrichedDoc, fillDate)
+                            val savedCutoff = historyRepository.getFirstFortnightCutoff(enrichedDoc.periodKey)
+                            val activeFortnight = if (savedCutoff != null) {
+                                JustificationFortnight.SECOND
+                            } else {
+                                JustificationFortnight.FIRST
+                            }
+                            val validation = JustificationRulesEngine.validateDocument(
+                                document = enrichedDoc,
+                                fillDate = fillDate,
+                                fortnight = activeFortnight,
+                                firstFortnightCutoff = savedCutoff
+                            )
                             val firstRequired = enrichedDoc.rows.firstOrNull {
-                                JustificationRulesEngine.requiresJustification(it, fillDate)
+                                JustificationRulesEngine.requiresJustification(
+                                    row = it,
+                                    fillDate = fillDate,
+                                    fortnight = activeFortnight,
+                                    firstFortnightCutoff = savedCutoff
+                                )
                             }?.isoDate
 
                             _uiState.update { state ->
                                 state.copy(
                                     document = enrichedDoc,
                                     hasOriginalPdf = true,
+                                    selectedFortnight = activeFortnight,
+                                    firstFortnightCutoffIso = savedCutoff?.toString(),
                                     expandedRowDate = firstRequired,
                                     senderName = state.senderName.ifBlank { parsedDoc.employeeName },
                                     senderRole = state.senderRole.ifBlank { parsedDoc.role },
                                     isLoading = false,
                                     validation = validation,
-                                    statusMessage = buildImportSummary(validation),
+                                    statusMessage = buildImportSummary(validation, activeFortnight, savedCutoff),
                                     isError = false
                                 )
                             }
@@ -142,6 +189,147 @@ class JustificationViewModel(
         }
     }
 
+    fun selectFortnight(fortnight: JustificationFortnight) {
+        val currentState = _uiState.value
+        val doc = currentState.document
+        var cutoff = currentState.firstFortnightCutoff
+        if (fortnight == JustificationFortnight.SECOND && cutoff == null && doc != null) {
+            cutoff = doc.defaultFirstFortnightCutoff()
+            if (cutoff != null) {
+                viewModelScope.launch {
+                    historyRepository.saveFirstFortnightCutoff(doc.periodKey, cutoff)
+                }
+            }
+        }
+        _uiState.update { state ->
+            val currentDoc = state.document
+            val validation = if (currentDoc != null) {
+                JustificationRulesEngine.validateDocument(
+                    document = currentDoc,
+                    fillDate = state.fillDate,
+                    fortnight = fortnight,
+                    firstFortnightCutoff = cutoff
+                )
+            } else {
+                state.validation
+            }
+            val firstRequired = currentDoc?.rows?.firstOrNull {
+                JustificationRulesEngine.requiresJustification(
+                    row = it,
+                    fillDate = state.fillDate,
+                    fortnight = fortnight,
+                    firstFortnightCutoff = cutoff
+                )
+            }?.isoDate
+            state.copy(
+                selectedFortnight = fortnight,
+                firstFortnightCutoffIso = cutoff?.toString(),
+                expandedRowDate = firstRequired,
+                validation = validation,
+                statusMessage = null,
+                isError = false
+            )
+        }
+    }
+
+    fun changeFirstFortnightCutoff(offsetDays: Long) {
+        val state = _uiState.value
+        val doc = state.document ?: return
+        val baseDate = state.firstFortnightCutoff ?: doc.defaultFirstFortnightCutoff() ?: state.fillDate
+        val shifted = clampToPeriod(doc, baseDate.plusDays(offsetDays))
+        setFirstFortnightCutoff(shifted)
+    }
+
+    fun setFirstFortnightCutoff(cutoffDate: LocalDate) {
+        val doc = _uiState.value.document ?: return
+        val clamped = clampToPeriod(doc, cutoffDate)
+        viewModelScope.launch {
+            historyRepository.saveFirstFortnightCutoff(doc.periodKey, clamped)
+        }
+        _uiState.update { state ->
+            val currentDoc = state.document ?: return@update state
+            val validation = JustificationRulesEngine.validateDocument(
+                document = currentDoc,
+                fillDate = state.fillDate,
+                fortnight = state.selectedFortnight,
+                firstFortnightCutoff = clamped
+            )
+            val currentExpandedStillRequired = state.expandedRowDate != null && currentDoc.rows.any {
+                it.isoDate == state.expandedRowDate && JustificationRulesEngine.requiresJustification(
+                    row = it,
+                    fillDate = state.fillDate,
+                    fortnight = state.selectedFortnight,
+                    firstFortnightCutoff = clamped
+                )
+            }
+            val nextExpanded = if (currentExpandedStillRequired) {
+                state.expandedRowDate
+            } else {
+                currentDoc.rows.firstOrNull {
+                    JustificationRulesEngine.requiresJustification(
+                        row = it,
+                        fillDate = state.fillDate,
+                        fortnight = state.selectedFortnight,
+                        firstFortnightCutoff = clamped
+                    )
+                }?.isoDate
+            }
+            state.copy(
+                firstFortnightCutoffIso = clamped.toString(),
+                expandedRowDate = nextExpanded,
+                validation = validation,
+                statusMessage = null,
+                isError = false
+            )
+        }
+    }
+
+    fun saveCurrentFirstFortnightCutoff() {
+        val state = _uiState.value
+        val doc = state.document ?: return
+        val cutoff = JustificationRulesEngine.resolveFirstFortnightCutoffDate(doc, state.fillDate)
+        viewModelScope.launch {
+            historyRepository.saveFirstFortnightCutoff(doc.periodKey, cutoff)
+        }
+        _uiState.update { current ->
+            val currentDoc = current.document ?: return@update current
+            val validation = JustificationRulesEngine.validateDocument(
+                document = currentDoc,
+                fillDate = current.fillDate,
+                fortnight = current.selectedFortnight,
+                firstFortnightCutoff = cutoff
+            )
+            current.copy(
+                firstFortnightCutoffIso = cutoff.toString(),
+                validation = validation,
+                statusMessage = "1ª quinzena salva até ${HumanDateFormatter.formatBrDate(cutoff.toString())}.",
+                isError = false
+            )
+        }
+    }
+
+    fun clearFirstFortnightCutoff() {
+        val doc = _uiState.value.document ?: return
+        viewModelScope.launch {
+            historyRepository.clearFirstFortnightCutoff(doc.periodKey)
+        }
+        _uiState.update { state ->
+            val currentDoc = state.document ?: return@update state
+            val validation = JustificationRulesEngine.validateDocument(
+                document = currentDoc,
+                fillDate = state.fillDate,
+                fortnight = state.selectedFortnight,
+                firstFortnightCutoff = null
+            )
+            state.copy(
+                firstFortnightCutoffIso = null,
+                validation = validation,
+                statusMessage = "Corte da 1ª quinzena removido.",
+                isError = false
+            )
+        }
+    }
+
     fun updateSenderName(value: String) {
         _uiState.update { it.copy(senderName = value, statusMessage = null, isError = false) }
         persistSenderProfile()
@@ -166,28 +354,19 @@ class JustificationViewModel(
     }
 
     fun changeFillDate(offsetDays: Long) {
-        _uiState.update { state ->
-            val nextDate = state.fillDate.plusDays(offsetDays)
-            val doc = state.document
-            val validation = if (doc != null) {
-                JustificationRulesEngine.validateDocument(doc, nextDate)
-            } else {
-                state.validation
-            }
-            state.copy(
-                fillDateIso = nextDate.toString(),
-                validation = validation,
-                statusMessage = null,
-                isError = false
-            )
-        }
+        setFillDate(_uiState.value.fillDate.plusDays(offsetDays))
     }
 
     fun setFillDate(date: LocalDate) {
         _uiState.update { state ->
             val doc = state.document
             val validation = if (doc != null) {
-                JustificationRulesEngine.validateDocument(doc, date)
+                JustificationRulesEngine.validateDocument(
+                    document = doc,
+                    fillDate = date,
+                    fortnight = state.selectedFortnight,
+                    firstFortnightCutoff = state.firstFortnightCutoff
+                )
             } else {
                 state.validation
             }
@@ -209,6 +388,10 @@ class JustificationViewModel(
 
     fun updateRowReason(isoDate: String, reason: String) {
         mutateRow(isoDate) { row -> row.copy(reason = reason) }
+    }
+
+    fun updateRowBalanceReason(isoDate: String, balanceReason: String) {
+        mutateRow(isoDate) { row -> row.copy(balanceReason = balanceReason) }
     }
 
     fun updateMissingPunch(isoDate: String, slotIndex: Int, rawValue: String) {
@@ -248,19 +431,43 @@ class JustificationViewModel(
 
         viewModelScope.launch {
             _uiState.update { it.copy(isExporting = true, statusMessage = null, isError = false) }
-            pdfService.generateFilledPdf(sourceBytes, doc, state.fillDate).fold(
+            pdfService.generateFilledPdf(
+                originalPdfBytes = sourceBytes,
+                document = doc,
+                fillDate = state.fillDate,
+                fortnight = state.selectedFortnight,
+                firstFortnightCutoff = state.firstFortnightCutoff
+            ).fold(
                 onSuccess = { filledBytes ->
+                    var savedCutoff: LocalDate? = state.firstFortnightCutoff
+                    if (state.selectedFortnight == JustificationFortnight.FIRST) {
+                        val resolvedCutoff = JustificationRulesEngine.resolveFirstFortnightCutoffDate(doc, state.fillDate)
+                        historyRepository.saveFirstFortnightCutoff(doc.periodKey, resolvedCutoff)
+                        savedCutoff = resolvedCutoff
+                    }
+
+                    val periodWithFortnight = if (doc.periodLabel.isNotBlank()) {
+                        "${doc.periodLabel} (${state.selectedFortnight.label})"
+                    } else {
+                        state.selectedFortnight.label
+                    }
                     val payload = generateJustificationEmailUseCase(
                         employeeName = state.senderName.ifBlank { doc.employeeName },
                         employeeRole = state.senderRole.ifBlank { doc.role },
-                        periodLabel = doc.periodLabel,
+                        periodLabel = periodWithFortnight,
                         justifiedCount = state.validation.completedCount,
                         recipientEmail = state.recipientEmail
                     )
+                    val cutoffNotice = if (state.selectedFortnight == JustificationFortnight.FIRST && savedCutoff != null) {
+                        " Corte da 1ª quinzena salvo até ${HumanDateFormatter.formatBrDate(savedCutoff.toString())}."
+                    } else {
+                        ""
+                    }
                     _uiState.update {
                         it.copy(
                             isExporting = false,
-                            statusMessage = "PDF preenchido gerado (${state.validation.completedCount}/${state.validation.requiredCount}).",
+                            firstFortnightCutoffIso = savedCutoff?.toString(),
+                            statusMessage = "PDF da ${state.selectedFortnight.label} gerado (${state.validation.completedCount}/${state.validation.requiredCount}).$cutoffNotice",
                             isError = false
                         )
                     }
@@ -286,7 +493,12 @@ class JustificationViewModel(
                 if (row.isoDate == isoDate) transform(row) else row
             }
             val updatedDoc = doc.copy(rows = updatedRows)
-            val validation = JustificationRulesEngine.validateDocument(updatedDoc, state.fillDate)
+            val validation = JustificationRulesEngine.validateDocument(
+                document = updatedDoc,
+                fillDate = state.fillDate,
+                fortnight = state.selectedFortnight,
+                firstFortnightCutoff = state.firstFortnightCutoff
+            )
             state.copy(
                 document = updatedDoc,
                 validation = validation,
@@ -308,6 +520,16 @@ class JustificationViewModel(
         return doc.copy(rows = updatedRows)
     }
 
+    private fun clampToPeriod(doc: JustificationDocument, date: LocalDate): LocalDate {
+        val start = doc.periodStartDate
+        val end = doc.periodEndDate
+        return when {
+            start != null && date.isBefore(start) -> start
+            end != null && date.isAfter(end) -> end
+            else -> date
+        }
+    }
+
     private fun formatTimeInput(raw: String): String {
         val digits = raw.filter { it.isDigit() }.take(4)
         return when {
@@ -316,12 +538,23 @@ class JustificationViewModel(
         }
     }
 
-    private fun buildImportSummary(validation: JustificationValidationSummary): String {
-        val ignored = if (validation.ignoredFutureAbsencesCount > 0) {
-            " (${validation.ignoredFutureAbsencesCount} falta(s) futura(s) ignorada(s))."
-        } else {
-            "."
+    private fun buildImportSummary(
+        validation: JustificationValidationSummary,
+        fortnight: JustificationFortnight,
+        savedCutoff: LocalDate?
+    ): String {
+        val details = buildList {
+            if (fortnight == JustificationFortnight.SECOND && savedCutoff != null) {
+                add("2ª quinzena após ${HumanDateFormatter.formatBrDate(savedCutoff.toString())}")
+            }
+            if (validation.skippedFirstFortnightCount > 0) {
+                add("${validation.skippedFirstFortnightCount} da 1ª quinzena já justificado(s)")
+            }
+            if (validation.ignoredFutureAbsencesCount > 0) {
+                add("${validation.ignoredFutureAbsencesCount} falta(s) futura(s) ignorada(s)")
+            }
         }
-        return "${validation.requiredCount} item(ns) para justificar$ignored"
+        val suffix = if (details.isNotEmpty()) " (${details.joinToString(" · ")})." else "."
+        return "${validation.requiredCount} item(ns) para justificar$suffix"
     }
 }

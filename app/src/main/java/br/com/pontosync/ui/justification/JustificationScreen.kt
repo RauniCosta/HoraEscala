@@ -67,7 +67,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import br.com.pontosync.domain.model.DurationFormatter
+import br.com.pontosync.domain.model.ImparBalanceEvaluation
+import br.com.pontosync.domain.model.ImparBalanceImpact
 import br.com.pontosync.domain.model.JustificationDocument
+import br.com.pontosync.domain.model.JustificationFortnight
 import br.com.pontosync.domain.model.JustificationRow
 import br.com.pontosync.domain.model.JustificationType
 import br.com.pontosync.domain.usecase.CoordinatorSharePayload
@@ -89,9 +93,14 @@ import java.time.LocalDate
 fun JustificationScreen(
     uiState: JustificationUiState,
     onImportPdfBytes: (ByteArray) -> Unit,
+    onSelectFortnight: (JustificationFortnight) -> Unit,
+    onChangeFirstFortnightCutoff: (Long) -> Unit,
+    onSaveFirstFortnightCutoff: () -> Unit,
+    onClearFirstFortnightCutoff: () -> Unit,
     onChangeFillDate: (Long) -> Unit,
     onToggleExpandRow: (String) -> Unit,
     onUpdateReason: (String, String) -> Unit,
+    onUpdateBalanceReason: (String, String) -> Unit,
     onUpdateMissingPunch: (String, Int, String) -> Unit,
     onToggleMissingPunchSlot: (String, Int) -> Unit,
     onUpdateSenderName: (String) -> Unit,
@@ -166,6 +175,32 @@ fun JustificationScreen(
                 )
             }
             item {
+                FortnightSelectorCard(
+                    selectedFortnight = uiState.selectedFortnight,
+                    firstFortnightCutoffIso = uiState.firstFortnightCutoffIso,
+                    onSelectFortnight = { fortnight ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectFortnight(fortnight)
+                    },
+                    onPreviousCutoffDay = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onChangeFirstFortnightCutoff(-1)
+                    },
+                    onNextCutoffDay = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onChangeFirstFortnightCutoff(1)
+                    },
+                    onSaveFirstFortnightCutoff = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSaveFirstFortnightCutoff()
+                    },
+                    onClearFirstFortnightCutoff = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onClearFirstFortnightCutoff()
+                    }
+                )
+            }
+            item {
                 FillDateSelectorBar(
                     fillDateIso = uiState.fillDateIso,
                     onPreviousDay = {
@@ -192,15 +227,26 @@ fun JustificationScreen(
                     document = uiState.document,
                     requiredRows = uiState.requiredRows,
                     fillDate = uiState.fillDate,
+                    fortnight = uiState.selectedFortnight,
+                    firstFortnightCutoff = uiState.firstFortnightCutoff,
                     expandedRowDate = uiState.expandedRowDate,
                     onToggleExpand = { iso ->
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onToggleExpandRow(iso)
                     },
                     onUpdateReason = onUpdateReason,
+                    onUpdateBalanceReason = onUpdateBalanceReason,
                     onUpdateMissingPunch = onUpdateMissingPunch,
                     onToggleMissingPunchSlot = onToggleMissingPunchSlot
                 )
+            }
+            if (uiState.skippedFirstFortnightRows.isNotEmpty()) {
+                item {
+                    SkippedFirstFortnightSection(
+                        rows = uiState.skippedFirstFortnightRows,
+                        cutoffIso = uiState.firstFortnightCutoffIso
+                    )
+                }
             }
             if (uiState.ignoredFutureAbsences.isNotEmpty()) {
                 item {
@@ -331,6 +377,13 @@ private fun JustificationRulesCard() {
         EditorialSectionHeader(title = "Regras aplicadas automaticamente")
         EditorialSheet {
             RuleSummaryRow(
+                tag = "1ª e 2ª Quinzenas",
+                tagColor = palette.inkPrimary,
+                tagWash = palette.surfaceSubtle,
+                description = "Salva o último dia justificado na 1ª quinzena para a 2ª quinzena ignorar dias já enviados sem travar."
+            )
+            EditorialHairline(modifier = Modifier.padding(horizontal = 16.dp))
+            RuleSummaryRow(
                 tag = "Crédito / Débito",
                 tagColor = palette.credit,
                 tagWash = palette.creditWash,
@@ -341,7 +394,7 @@ private fun JustificationRulesCard() {
                 tag = "Ímpar",
                 tagColor = palette.holiday,
                 tagWash = palette.holidayWash,
-                description = "Exige o Motivo e a(s) marcação(ões) faltante(s) (1ªMar a 8ªMar)."
+                description = "Exige marcação(ões) faltante(s) + Motivo; se o total gerar Crédito ou Débito (> 10 min), solicita também o motivo do saldo."
             )
             EditorialHairline(modifier = Modifier.padding(horizontal = 16.dp))
             RuleSummaryRow(
@@ -464,6 +517,135 @@ private fun JustificationLoadedHeader(
 }
 
 @Composable
+private fun FortnightSelectorCard(
+    selectedFortnight: JustificationFortnight,
+    firstFortnightCutoffIso: String?,
+    onSelectFortnight: (JustificationFortnight) -> Unit,
+    onPreviousCutoffDay: () -> Unit,
+    onNextCutoffDay: () -> Unit,
+    onSaveFirstFortnightCutoff: () -> Unit,
+    onClearFirstFortnightCutoff: () -> Unit
+) {
+    val palette = PontoSyncThemeDefaults.palette
+    EditorialSheet {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.surfaceSubtle, RoundedCornerShape(10.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                JustificationFortnight.entries.forEach { fortnight ->
+                    val isSelected = selectedFortnight == fortnight
+                    Surface(
+                        onClick = { onSelectFortnight(fortnight) },
+                        color = if (isSelected) palette.actionPrimary else Color.Transparent,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = fortnight.label.replaceFirstChar { it.uppercase() },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (isSelected) palette.onActionPrimary else palette.inkSecondary
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (selectedFortnight == JustificationFortnight.FIRST) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (firstFortnightCutoffIso != null) {
+                            "1ª quinzena salva até ${HumanDateFormatter.formatBrDate(firstFortnightCutoffIso)}."
+                        } else {
+                            "Ao exportar, o último dia justificado será salvo para a 2ª quinzena."
+                        },
+                        style = MaterialTheme.typography.bodySmall.merge(TabularNumberStyle),
+                        color = palette.inkSecondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = onSaveFirstFortnightCutoff,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = if (firstFortnightCutoffIso != null) "Atualizar" else "Salvar corte",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.inkPrimary
+                        )
+                    }
+                }
+            } else {
+                EditorialHairline()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "1ª quinzena justificada até",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.inkMuted
+                        )
+                        Text(
+                            text = firstFortnightCutoffIso?.let { HumanDateFormatter.formatBrDate(it) }
+                                ?: "Sem corte definido",
+                            style = MaterialTheme.typography.titleMedium.merge(TabularNumberStyle),
+                            color = palette.inkPrimary
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onPreviousCutoffDay) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                                contentDescription = "Recuar corte da 1ª quinzena",
+                                tint = palette.inkPrimary
+                            )
+                        }
+                        IconButton(onClick = onNextCutoffDay) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                contentDescription = "Avançar corte da 1ª quinzena",
+                                tint = palette.inkPrimary
+                            )
+                        }
+                        if (firstFortnightCutoffIso != null) {
+                            TextButton(
+                                onClick = onClearFirstFortnightCutoff,
+                                contentPadding = PaddingValues(horizontal = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Limpar",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.inkMuted
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun FillDateSelectorBar(
     fillDateIso: String,
     onPreviousDay: () -> Unit,
@@ -515,16 +697,19 @@ private fun RequiredJustificationsSection(
     document: JustificationDocument,
     requiredRows: List<JustificationRow>,
     fillDate: LocalDate,
+    fortnight: JustificationFortnight,
+    firstFortnightCutoff: LocalDate?,
     expandedRowDate: String?,
     onToggleExpand: (String) -> Unit,
     onUpdateReason: (String, String) -> Unit,
+    onUpdateBalanceReason: (String, String) -> Unit,
     onUpdateMissingPunch: (String, Int, String) -> Unit,
     onToggleMissingPunchSlot: (String, Int) -> Unit
 ) {
     val palette = PontoSyncThemeDefaults.palette
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         EditorialSectionHeader(
-            title = "Dias a justificar",
+            title = "Dias a justificar (${fortnight.label})",
             trailing = {
                 Text(
                     text = "${requiredRows.size} ${if (requiredRows.size == 1) "dia" else "dias"}",
@@ -537,20 +722,37 @@ private fun RequiredJustificationsSection(
         EditorialSheet {
             if (requiredRows.isEmpty()) {
                 Text(
-                    text = "Nenhuma ocorrência exige justificativa para esta data de preenchimento.",
+                    text = if (fortnight == JustificationFortnight.SECOND && firstFortnightCutoff != null) {
+                        "Nenhuma ocorrência pendente na 2ª quinzena após ${HumanDateFormatter.formatBrDate(firstFortnightCutoff.toString())}."
+                    } else {
+                        "Nenhuma ocorrência exige justificativa para esta data de preenchimento."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.inkSecondary,
                     modifier = Modifier.padding(16.dp)
                 )
             } else {
                 requiredRows.forEachIndexed { index, row ->
+                    val imparEval = if (row.type == JustificationType.IMPAR) {
+                        JustificationRulesEngine.evaluateImparResultingBalance(row, document)
+                    } else {
+                        null
+                    }
                     JustificationRowEditorItem(
                         row = row,
                         document = document,
-                        isComplete = JustificationRulesEngine.isRowComplete(row, fillDate),
+                        imparEval = imparEval,
+                        isComplete = JustificationRulesEngine.isRowComplete(
+                            row = row,
+                            fillDate = fillDate,
+                            document = document,
+                            fortnight = fortnight,
+                            firstFortnightCutoff = firstFortnightCutoff
+                        ),
                         isExpanded = expandedRowDate == row.isoDate,
                         onToggleExpand = { onToggleExpand(row.isoDate) },
                         onUpdateReason = { text -> onUpdateReason(row.isoDate, text) },
+                        onUpdateBalanceReason = { text -> onUpdateBalanceReason(row.isoDate, text) },
                         onUpdateMissingPunch = { slot, value -> onUpdateMissingPunch(row.isoDate, slot, value) },
                         onToggleMissingPunchSlot = { slot -> onToggleMissingPunchSlot(row.isoDate, slot) }
                     )
@@ -578,15 +780,18 @@ private fun resolveTypeBadgeColors(
 private fun JustificationRowEditorItem(
     row: JustificationRow,
     document: JustificationDocument,
+    imparEval: ImparBalanceEvaluation?,
     isComplete: Boolean,
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
     onUpdateReason: (String) -> Unit,
+    onUpdateBalanceReason: (String) -> Unit,
     onUpdateMissingPunch: (Int, String) -> Unit,
     onToggleMissingPunchSlot: (Int) -> Unit
 ) {
     val palette = PontoSyncThemeDefaults.palette
     val (badgeInk, badgeWash) = resolveTypeBadgeColors(row.type, palette)
+    val finalMotivoPreview = JustificationRulesEngine.buildPdfMotivo(row, document)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -608,7 +813,7 @@ private fun JustificationRowEditorItem(
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = "${HumanDateFormatter.formatShortDate(row.isoDate)} · ${row.dayOfWeek}",
@@ -627,12 +832,30 @@ private fun JustificationRowEditorItem(
                             color = badgeInk
                         )
                     }
+                    if (imparEval?.requiresBalanceReason == true) {
+                        val isCredit = imparEval.impact == ImparBalanceImpact.CREDITO
+                        Box(
+                            modifier = Modifier
+                                .background(
+                                    if (isCredit) palette.creditWash else palette.debitWash,
+                                    RoundedCornerShape(5.dp)
+                                )
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "+${imparEval.impact.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isCredit) palette.credit else palette.debit
+                            )
+                        }
+                    }
                 }
                 val punchesSummary = row.registeredPunches.joinToString("  ").ifEmpty { "Sem marcações" }
                 Text(
-                    text = if (row.reason.isNotBlank()) row.reason else punchesSummary,
+                    text = if (finalMotivoPreview.isNotBlank()) finalMotivoPreview else punchesSummary,
                     style = MaterialTheme.typography.bodySmall.merge(TabularNumberStyle),
-                    color = if (row.reason.isNotBlank()) palette.inkPrimary else palette.inkSecondary,
+                    color = if (finalMotivoPreview.isNotBlank()) palette.inkPrimary else palette.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -661,7 +884,9 @@ private fun JustificationRowEditorItem(
             JustificationRowExpandedForm(
                 row = row,
                 document = document,
+                imparEval = imparEval,
                 onUpdateReason = onUpdateReason,
+                onUpdateBalanceReason = onUpdateBalanceReason,
                 onUpdateMissingPunch = onUpdateMissingPunch,
                 onToggleMissingPunchSlot = onToggleMissingPunchSlot
             )
@@ -673,12 +898,20 @@ private fun JustificationRowEditorItem(
 private fun JustificationRowExpandedForm(
     row: JustificationRow,
     document: JustificationDocument,
+    imparEval: ImparBalanceEvaluation?,
     onUpdateReason: (String) -> Unit,
+    onUpdateBalanceReason: (String) -> Unit,
     onUpdateMissingPunch: (Int, String) -> Unit,
     onToggleMissingPunchSlot: (Int) -> Unit
 ) {
     val palette = PontoSyncThemeDefaults.palette
     val presets = remember(row.type) { JustificationRulesEngine.quickReasonPresets(row.type) }
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = palette.surface,
+        unfocusedContainerColor = palette.surface,
+        focusedBorderColor = palette.actionPrimary,
+        unfocusedBorderColor = palette.hairline
+    )
 
     Column(
         modifier = Modifier
@@ -702,12 +935,28 @@ private fun JustificationRowExpandedForm(
                 onUpdateMissingPunch = onUpdateMissingPunch,
                 onToggleSlot = onToggleMissingPunchSlot
             )
+            if (imparEval != null) {
+                ImparBalanceFeedbackBlock(
+                    row = row,
+                    imparEval = imparEval,
+                    onUpdateBalanceReason = onUpdateBalanceReason,
+                    fieldColors = fieldColors
+                )
+            }
         }
 
         OutlinedTextField(
             value = row.reason,
             onValueChange = onUpdateReason,
-            label = { Text("Motivo (vai para o campo Motivo do PDF)") },
+            label = {
+                Text(
+                    if (row.type == JustificationType.IMPAR) {
+                        "Motivo da marcação faltante (vai para o PDF)"
+                    } else {
+                        "Motivo (vai para o campo Motivo do PDF)"
+                    }
+                )
+            },
             placeholder = {
                 Text(
                     text = when (row.type) {
@@ -722,12 +971,7 @@ private fun JustificationRowExpandedForm(
             modifier = Modifier.fillMaxWidth(),
             maxLines = 2,
             shape = RoundedCornerShape(10.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = palette.surface,
-                unfocusedContainerColor = palette.surface,
-                focusedBorderColor = palette.actionPrimary,
-                unfocusedBorderColor = palette.hairline
-            )
+            colors = fieldColors
         )
 
         Row(
@@ -739,6 +983,127 @@ private fun JustificationRowExpandedForm(
             presets.forEach { preset ->
                 Surface(
                     onClick = { onUpdateReason(preset) },
+                    color = palette.surface,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, palette.hairline)
+                ) {
+                    Text(
+                        text = preset,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.inkSecondary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImparBalanceFeedbackBlock(
+    row: JustificationRow,
+    imparEval: ImparBalanceEvaluation,
+    onUpdateBalanceReason: (String) -> Unit,
+    fieldColors: androidx.compose.material3.TextFieldColors
+) {
+    val palette = PontoSyncThemeDefaults.palette
+    val hasFilledAnyMissing = row.missingPunches.values.any { it.trim().isNotEmpty() }
+
+    if (!imparEval.isPunchCountEven) {
+        if (hasFilledAnyMissing) {
+            Surface(
+                color = palette.debitWash,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, palette.debit.copy(alpha = 0.25f))
+            ) {
+                Text(
+                    text = "Total de marcações ainda está ímpar (${imparEval.totalPunchCount}). Preencha a(s) batida(s) faltante(s) para fechar pares.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.debit,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                )
+            }
+        }
+        return
+    }
+
+    val delta = imparEval.deltaMinutes ?: return
+    val formattedDelta = DurationFormatter.formatSignedMinutes(delta)
+    val formattedWorked = DurationFormatter.formatUnsignedMinutes(imparEval.workedMinutes ?: 0)
+    val formattedExpected = DurationFormatter.formatUnsignedMinutes(imparEval.expectedMinutes ?: 0)
+
+    if (!imparEval.requiresBalanceReason) {
+        Text(
+            text = "Saldo resultante dentro da escala ($formattedDelta · trabalhado $formattedWorked / escala $formattedExpected).",
+            style = MaterialTheme.typography.bodySmall.merge(TabularNumberStyle),
+            color = palette.credit
+        )
+        return
+    }
+
+    val isCredit = imparEval.impact == ImparBalanceImpact.CREDITO
+    val accent = if (isCredit) palette.credit else palette.debit
+    val wash = if (isCredit) palette.creditWash else palette.debitWash
+    val balancePresets = remember(imparEval.impact) {
+        JustificationRulesEngine.quickReasonPresets(
+            if (isCredit) JustificationType.CREDITO else JustificationType.DEBITO
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(
+            color = wash,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, accent.copy(alpha = 0.28f))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "Gera ${imparEval.impact.label} de $formattedDelta",
+                    style = MaterialTheme.typography.labelLarge.merge(TabularNumberStyle),
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent
+                )
+                Text(
+                    text = "Trabalhado: $formattedWorked · Escala: $formattedExpected (tolerância 10 min). Justifique também o motivo abaixo.",
+                    style = MaterialTheme.typography.bodySmall.merge(TabularNumberStyle),
+                    color = palette.inkSecondary
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = row.balanceReason,
+            onValueChange = onUpdateBalanceReason,
+            label = { Text("Motivo do ${imparEval.impact.label.lowercase()} ($formattedDelta)") },
+            placeholder = {
+                Text(
+                    if (isCredit) {
+                        "Ex.: Demanda extra de atendimento"
+                    } else {
+                        "Ex.: Alteração pontual de horário"
+                    }
+                )
+            },
+            modifier = Modifier.fillMaxWidth(),
+            maxLines = 2,
+            shape = RoundedCornerShape(10.dp),
+            colors = fieldColors
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            balancePresets.forEach { preset ->
+                Surface(
+                    onClick = { onUpdateBalanceReason(preset) },
                     color = palette.surface,
                     shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(1.dp, palette.hairline)
@@ -850,6 +1215,52 @@ private fun ImparMissingPunchesEditor(
                             color = palette.credit
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SkippedFirstFortnightSection(
+    rows: List<JustificationRow>,
+    cutoffIso: String?
+) {
+    val palette = PontoSyncThemeDefaults.palette
+    val cutoffLabel = cutoffIso?.let { "até ${HumanDateFormatter.formatBrDate(it)}" }.orEmpty()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        EditorialSectionHeader(
+            title = "1ª quinzena ($cutoffLabel)".trim(),
+            trailing = {
+                Text(
+                    text = "${rows.size}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.inkMuted
+                )
+            }
+        )
+        EditorialSheet(containerColor = palette.surfaceSubtle.copy(alpha = 0.55f)) {
+            rows.forEachIndexed { index, row ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${HumanDateFormatter.formatShortDate(row.isoDate)} · ${row.dayOfWeek} · ${row.type.label}",
+                        style = MaterialTheme.typography.bodyMedium.merge(TabularNumberStyle),
+                        color = palette.inkSecondary
+                    )
+                    Text(
+                        text = "Já justificada",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.credit
+                    )
+                }
+                if (index < rows.lastIndex) {
+                    EditorialHairline(modifier = Modifier.padding(horizontal = 16.dp))
                 }
             }
         }

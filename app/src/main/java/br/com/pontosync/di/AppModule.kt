@@ -2,6 +2,7 @@ package br.com.pontosync.di
 
 import androidx.room.Room
 import br.com.pontosync.data.local.PontoSyncDatabase
+import br.com.pontosync.data.local.SharedPreferencesJustificationHistoryRepository
 import br.com.pontosync.data.local.SharedPreferencesUserProfileRepository
 import br.com.pontosync.data.pdf.AndroidPdfBoxJustificationPdfService
 import br.com.pontosync.data.pdf.AndroidPdfBoxTextExtractor
@@ -15,6 +16,7 @@ import br.com.pontosync.domain.parser.EspelhoPontoTextParser
 import br.com.pontosync.domain.parser.JustificationReportTextParser
 import br.com.pontosync.domain.repository.CompensationRepository
 import br.com.pontosync.domain.repository.HolidayRepository
+import br.com.pontosync.domain.repository.JustificationHistoryRepository
 import br.com.pontosync.domain.repository.TimeCardRepository
 import br.com.pontosync.domain.repository.UserProfileRepository
 import br.com.pontosync.domain.usecase.CalculateHourBalanceUseCase
@@ -61,6 +63,7 @@ val appModule = module {
     single<HolidayRepository> { HolidayRepositoryImpl(get(), get()) }
     single<CompensationRepository> { CompensationRepositoryImpl(get()) }
     single<UserProfileRepository> { SharedPreferencesUserProfileRepository(androidContext()) }
+    single<JustificationHistoryRepository> { SharedPreferencesJustificationHistoryRepository(androidContext()) }
 
     factory { CalculateHourBalanceUseCase() }
     factory { ScheduleCompensationUseCase(get(), get()) }
@@ -70,5 +73,5 @@ val appModule = module {
     viewModel { DashboardViewModel(get(), get(), get()) }
     viewModel { ImportViewModel(get(), get()) }
     viewModel { ScheduleCompensationViewModel(get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { JustificationViewModel(get(), get(), get(), get()) }
+    viewModel { JustificationViewModel(get(), get(), get(), get(), get()) }
 }

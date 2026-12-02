@@ -2,6 +2,7 @@ package br.com.pontosync.data.pdf
 
 import android.content.Context
 import br.com.pontosync.domain.model.JustificationDocument
+import br.com.pontosync.domain.model.JustificationFortnight
 import br.com.pontosync.domain.model.JustificationPdfLayout
 import br.com.pontosync.domain.model.JustificationRow
 import br.com.pontosync.domain.model.JustificationType
@@ -23,7 +24,9 @@ interface JustificationPdfService {
     suspend fun generateFilledPdf(
         originalPdfBytes: ByteArray,
         document: JustificationDocument,
-        fillDate: LocalDate
+        fillDate: LocalDate,
+        fortnight: JustificationFortnight = JustificationFortnight.FIRST,
+        firstFortnightCutoff: LocalDate? = null
     ): Result<ByteArray>
 }
 
@@ -67,19 +70,28 @@ class AndroidPdfBoxJustificationPdfService(
     override suspend fun generateFilledPdf(
         originalPdfBytes: ByteArray,
         document: JustificationDocument,
-        fillDate: LocalDate
+        fillDate: LocalDate,
+        fortnight: JustificationFortnight,
+        firstFortnightCutoff: LocalDate?
     ): Result<ByteArray> = withContext(ioDispatcher) {
         runCatching {
             ensureInit()
             val rowsByPage = document.rows
-                .filter { JustificationRulesEngine.requiresJustification(it, fillDate) }
+                .filter {
+                    JustificationRulesEngine.requiresJustification(
+                        row = it,
+                        fillDate = fillDate,
+                        fortnight = fortnight,
+                        firstFortnightCutoff = firstFortnightCutoff
+                    )
+                }
                 .groupBy { it.pageIndex }
 
             ByteArrayInputStream(originalPdfBytes).use { input ->
                 PDDocument.load(input).use { pdfDoc ->
                     rowsByPage.forEach { (pageIndex, pageRows) ->
                         if (pageIndex in 0 until pdfDoc.numberOfPages) {
-                            stampPageRows(pdfDoc, pageIndex, pageRows)
+                            stampPageRows(pdfDoc, pageIndex, document, pageRows)
                         }
                     }
                     val out = ByteArrayOutputStream()
@@ -93,6 +105,7 @@ class AndroidPdfBoxJustificationPdfService(
     private fun stampPageRows(
         pdfDoc: PDDocument,
         pageIndex: Int,
+        document: JustificationDocument,
         rows: List<JustificationRow>
     ) {
         val page = pdfDoc.getPage(pageIndex)
@@ -111,8 +124,9 @@ class AndroidPdfBoxJustificationPdfService(
                 if (row.type == JustificationType.IMPAR) {
                     stampMissingPunches(stream, font, row, rowBottomY)
                 }
-                if (row.reason.isNotBlank()) {
-                    stampMotivo(stream, font, row.reason, rowBottomY)
+                val finalMotivo = JustificationRulesEngine.buildPdfMotivo(row, document)
+                if (finalMotivo.isNotBlank()) {
+                    stampMotivo(stream, font, finalMotivo, rowBottomY)
                 }
             }
         }

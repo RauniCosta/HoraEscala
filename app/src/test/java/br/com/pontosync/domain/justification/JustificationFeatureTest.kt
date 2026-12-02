@@ -1,7 +1,10 @@
 package br.com.pontosync.domain.justification
 
+import br.com.pontosync.data.local.InMemoryJustificationHistoryRepository
 import br.com.pontosync.data.pdf.JustificationPdfService
+import br.com.pontosync.domain.model.ImparBalanceImpact
 import br.com.pontosync.domain.model.JustificationDocument
+import br.com.pontosync.domain.model.JustificationFortnight
 import br.com.pontosync.domain.model.JustificationPdfLayout
 import br.com.pontosync.domain.model.JustificationRow
 import br.com.pontosync.domain.model.JustificationType
@@ -71,11 +74,61 @@ class JustificationFeatureTest {
         assertTrue(JustificationRulesEngine.isRowComplete(credito.copy(reason = "Demanda extra"), fillDate))
         assertTrue(JustificationRulesEngine.isRowComplete(debito.copy(reason = "Alteração de horário"), fillDate))
 
-        // Ímpar: exige Motivo + marcação faltante válida
+        // Ímpar: exige Motivo + marcação faltante válida + motivo de saldo quando gerar Crédito/Débito (> 10 min)
         assertFalse(JustificationRulesEngine.isRowComplete(impar.copy(reason = "Esquecimento"), fillDate))
         assertFalse(JustificationRulesEngine.isRowComplete(impar.copy(missingPunches = mapOf(1 to "13:30")), fillDate))
         assertFalse(JustificationRulesEngine.isRowComplete(impar.copy(reason = "Esquecimento", missingPunches = mapOf(1 to "25:99")), fillDate))
-        assertTrue(JustificationRulesEngine.isRowComplete(impar.copy(reason = "Esquecimento", missingPunches = mapOf(1 to "13:30")), fillDate))
+
+        // 19/11 QUI (escala 13:30-17:30 = 04:00): 13:30 + 17:55 = 04:25 -> +0:25 Crédito!
+        val imparGeraCredito = impar.copy(reason = "Esquecimento", missingPunches = mapOf(1 to "13:30"))
+        val evalCredito = JustificationRulesEngine.evaluateImparResultingBalance(imparGeraCredito)
+        assertEquals(ImparBalanceImpact.CREDITO, evalCredito.impact)
+        assertEquals(25, evalCredito.deltaMinutes)
+        assertTrue(evalCredito.requiresBalanceReason)
+        assertFalse(JustificationRulesEngine.isRowComplete(imparGeraCredito, fillDate))
+        assertTrue(
+            JustificationRulesEngine.isRowComplete(
+                imparGeraCredito.copy(balanceReason = "Demanda extra"),
+                fillDate
+            )
+        )
+        assertEquals(
+            "Esquecimento | Crédito: Demanda extra",
+            JustificationRulesEngine.buildPdfMotivo(imparGeraCredito.copy(balanceReason = "Demanda extra"))
+        )
+
+        // 19/11 QUI com saída 17:30 e entrada faltante 14:00 = 03:30 -> -0:30 Débito!
+        val imparGeraDebito = impar.copy(
+            registeredPunches = listOf("17:30"),
+            reason = "Esquecimento entrada",
+            missingPunches = mapOf(1 to "14:00")
+        )
+        val evalDebito = JustificationRulesEngine.evaluateImparResultingBalance(imparGeraDebito)
+        assertEquals(ImparBalanceImpact.DEBITO, evalDebito.impact)
+        assertEquals(-30, evalDebito.deltaMinutes)
+        assertFalse(JustificationRulesEngine.isRowComplete(imparGeraDebito, fillDate))
+        assertTrue(
+            JustificationRulesEngine.isRowComplete(
+                imparGeraDebito.copy(balanceReason = "Atraso autorizado"),
+                fillDate
+            )
+        )
+        assertEquals(
+            "Esquecimento entrada | Débito: Atraso autorizado",
+            JustificationRulesEngine.buildPdfMotivo(imparGeraDebito.copy(balanceReason = "Atraso autorizado"))
+        )
+
+        // 19/11 QUI dentro da tolerância (13:30 a 17:35 = +0:05 <= 10 min) -> não exige motivo de saldo
+        val imparDentroEscala = impar.copy(
+            registeredPunches = listOf("17:35"),
+            reason = "Esquecimento entrada",
+            missingPunches = mapOf(1 to "13:30")
+        )
+        val evalNormal = JustificationRulesEngine.evaluateImparResultingBalance(imparDentroEscala)
+        assertEquals(ImparBalanceImpact.NONE, evalNormal.impact)
+        assertFalse(evalNormal.requiresBalanceReason)
+        assertTrue(JustificationRulesEngine.isRowComplete(imparDentroEscala, fillDate))
+        assertEquals("Esquecimento entrada", JustificationRulesEngine.buildPdfMotivo(imparDentroEscala))
 
         // Falta passada: exige Motivo; Falta futura: não exige
         assertFalse(JustificationRulesEngine.isRowComplete(faltaPassada, fillDate))
@@ -144,7 +197,11 @@ class JustificationFeatureTest {
             rows = parsed.rows.map { row ->
                 when (row.isoDate) {
                     "2026-11-04" -> row.copy(reason = "Atendimento estendido turma noite")
-                    "2026-11-19" -> row.copy(reason = "Esquecimento entrada", missingPunches = mapOf(1 to "13:30"))
+                    "2026-11-19" -> row.copy(
+                        reason = "Esquecimento entrada",
+                        missingPunches = mapOf(1 to "13:30"),
+                        balanceReason = "Demanda extra atendimento"
+                    )
                     "2026-11-27" -> row.copy(reason = "Carta de compensacao")
                     "2026-11-30" -> row.copy(reason = "NAO_DEVE_APARECER_FALTA_FUTURA")
                     else -> row
@@ -165,9 +222,31 @@ class JustificationFeatureTest {
 
         assertTrue(outputPages[0].contains("Atendimento estendido turma noite"))
         assertTrue(outputPages[1].contains("Esquecimento entrada"))
+        assertTrue(outputPages[1].contains("Demanda extra atendimento"))
         assertTrue(outputPages[1].contains("13:30"))
         assertTrue(outputPages[1].contains("Carta de compensacao"))
         assertFalse(outputPages[1].contains("NAO_DEVE_APARECER_FALTA_FUTURA"))
+
+        // Em 2ª quinzena com corte salvo em 15/11, 04/11 não deve ser gravado novamente no PDF
+        val secondFortnightBytes = stampPdfWithJvmPdfBox(
+            originalBytes = pdfFile.readBytes(),
+            document = filledDoc,
+            fillDate = fillDate,
+            fortnight = JustificationFortnight.SECOND,
+            firstFortnightCutoff = LocalDate.of(2026, 11, 15)
+        )
+        val secondPages = PDDocument.load(secondFortnightBytes).use { doc ->
+            (1..doc.numberOfPages).map { p ->
+                PDFTextStripper().apply {
+                    sortByPosition = true
+                    startPage = p
+                    endPage = p
+                }.getText(doc)
+            }
+        }
+        assertFalse(secondPages[0].contains("Atendimento estendido turma noite"))
+        assertTrue(secondPages[1].contains("Esquecimento entrada"))
+        assertTrue(secondPages[1].contains("Demanda extra atendimento"))
     }
 
     @Test
@@ -194,7 +273,9 @@ class JustificationFeatureTest {
             override suspend fun generateFilledPdf(
                 originalPdfBytes: ByteArray,
                 document: JustificationDocument,
-                fillDate: LocalDate
+                fillDate: LocalDate,
+                fortnight: JustificationFortnight,
+                firstFortnightCutoff: LocalDate?
             ): Result<ByteArray> = Result.success("PDF_PREENCHIDO_OK".toByteArray())
         }
 
@@ -216,8 +297,14 @@ class JustificationFeatureTest {
         vm.updateMissingPunch("2026-11-19", 1, "1330")
         vm.updateRowReason("2026-11-27", "Carta de compensação")
 
+        // 19/11 QUI: 13:30 -> 17:55 gera +0:25 Crédito, então exige também balanceReason
+        assertFalse(vm.uiState.value.validation.isReadyToExport)
+        assertEquals(2, vm.uiState.value.validation.completedCount)
+        vm.updateRowBalanceReason("2026-11-19", "Demanda extra de atendimento")
+
         val imparRow = vm.uiState.value.document!!.rows.first { it.isoDate == "2026-11-19" }
         assertEquals("13:30", imparRow.missingPunches[1])
+        assertEquals("Demanda extra de atendimento", imparRow.balanceReason)
         assertTrue(vm.uiState.value.validation.isReadyToExport)
         assertEquals(3, vm.uiState.value.validation.completedCount)
 
@@ -243,6 +330,106 @@ class JustificationFeatureTest {
     }
 
     @Test
+    fun `deve salvar corte da 1a quinzena e destravar a 2a quinzena sem exigir dias ja justificados`() = runTest {
+        val samplePages = listOf(
+            """
+            Unidade: SENAC FRANCA
+            Depto.: FRA - REDES E INFRA ESTRUTURA
+            ID: 1327585 Nome: COLABORADOR TESTE Cargo: MONITOR - 30H
+            Período: 01/11/2026 a 30/11/2026
+            04/11/26 QUA 18:03 22:38 0:39 Crédito
+            10/11/26 TER 13:45 17:30 18:30 22:26 -0:15 Débito
+            16/11/26 SEG -7:56 Falta
+            19/11/26 QUI 17:55 -4:00 Ímpar
+            27/11/26 SEX -5:56 Falta
+            30/11/26 SEG -7:56 Falta
+            Total -17:27
+            QUI 13:30 17:30
+            """.trimIndent()
+        )
+
+        var lastExportedFortnight: JustificationFortnight? = null
+        var lastExportedCutoff: LocalDate? = null
+        val fakePdfService = object : JustificationPdfService {
+            override suspend fun extractPagesText(pdfBytes: ByteArray): Result<List<String>> =
+                Result.success(samplePages)
+
+            override suspend fun generateFilledPdf(
+                originalPdfBytes: ByteArray,
+                document: JustificationDocument,
+                fillDate: LocalDate,
+                fortnight: JustificationFortnight,
+                firstFortnightCutoff: LocalDate?
+            ): Result<ByteArray> {
+                lastExportedFortnight = fortnight
+                lastExportedCutoff = firstFortnightCutoff
+                return Result.success("PDF_OK".toByteArray())
+            }
+        }
+
+        val sharedHistory = InMemoryJustificationHistoryRepository()
+
+        // 1ª quinzena preenchida em 16/11/2026 (16/11 tem Falta ainda não vencida -> salva corte em 15/11/2026)
+        val vmFirst = JustificationViewModel(
+            pdfService = fakePdfService,
+            parser = parser,
+            historyRepository = sharedHistory,
+            initialFillDate = LocalDate.of(2026, 11, 16)
+        )
+        vmFirst.importJustificationPdf("PDF_1Q".toByteArray())
+        assertEquals(JustificationFortnight.FIRST, vmFirst.uiState.value.selectedFortnight)
+        assertEquals(2, vmFirst.uiState.value.validation.requiredCount) // 04/11 e 10/11
+
+        vmFirst.updateRowReason("2026-11-04", "Demanda extra")
+        vmFirst.updateRowReason("2026-11-10", "Alteração de horário")
+        assertTrue(vmFirst.uiState.value.validation.isReadyToExport)
+
+        vmFirst.exportFilledPdf { _, _, _ -> }
+        assertEquals(LocalDate.of(2026, 11, 15), sharedHistory.getFirstFortnightCutoff("2026-11-01_2026-11-30"))
+        assertEquals("2026-11-15", vmFirst.uiState.value.firstFortnightCutoffIso)
+
+        // 2ª quinzena aberta em 28/11/2026 em nova sessão: carrega corte automaticamente e ignora 04/11 e 10/11
+        val vmSecond = JustificationViewModel(
+            pdfService = fakePdfService,
+            parser = parser,
+            historyRepository = sharedHistory,
+            initialFillDate = LocalDate.of(2026, 11, 28)
+        )
+        vmSecond.importJustificationPdf("PDF_2Q".toByteArray())
+        assertEquals(JustificationFortnight.SECOND, vmSecond.uiState.value.selectedFortnight)
+        assertEquals("2026-11-15", vmSecond.uiState.value.firstFortnightCutoffIso)
+        assertEquals(2, vmSecond.uiState.value.validation.skippedFirstFortnightCount)
+        assertEquals(3, vmSecond.uiState.value.validation.requiredCount) // 16/11, 19/11, 27/11
+        assertEquals(1, vmSecond.uiState.value.validation.ignoredFutureAbsencesCount) // 30/11
+        assertEquals("2026-11-16", vmSecond.uiState.value.expandedRowDate)
+
+        // Preenche somente os dias da 2ª quinzena (sem tocar na 1ª quinzena)
+        vmSecond.updateRowReason("2026-11-16", "Carta de compensação")
+        vmSecond.updateRowReason("2026-11-19", "Esquecimento de entrada")
+        vmSecond.updateMissingPunch("2026-11-19", 1, "1330")
+        vmSecond.updateRowBalanceReason("2026-11-19", "Demanda extra no laboratório")
+        vmSecond.updateRowReason("2026-11-27", "Folga autorizada")
+
+        assertTrue(vmSecond.uiState.value.validation.isReadyToExport)
+        assertEquals(3, vmSecond.uiState.value.validation.completedCount)
+
+        vmSecond.exportFilledPdf { _, _, _ -> }
+        assertEquals(JustificationFortnight.SECOND, lastExportedFortnight)
+        assertEquals(LocalDate.of(2026, 11, 15), lastExportedCutoff)
+
+        // Ajuste manual do corte e limpeza
+        vmSecond.changeFirstFortnightCutoff(1) // 16/11 agora entra na 1ª quinzena
+        assertEquals("2026-11-16", vmSecond.uiState.value.firstFortnightCutoffIso)
+        assertEquals(3, vmSecond.uiState.value.validation.skippedFirstFortnightCount)
+        assertEquals(2, vmSecond.uiState.value.validation.requiredCount)
+
+        vmSecond.clearFirstFortnightCutoff()
+        assertEquals(null, vmSecond.uiState.value.firstFortnightCutoffIso)
+        assertEquals(null, sharedHistory.getFirstFortnightCutoff("2026-11-01_2026-11-30"))
+        assertEquals(5, vmSecond.uiState.value.validation.requiredCount)
+    }
+
+    @Test
     fun `JustificationPdfLayout deve quebrar motivos longos em no maximo 2 linhas WinAnsi`() {
         val longReason = "Alteração pontual de horário solicitada pela coordenação para atendimento especial de turma em laboratório"
         val lines = JustificationPdfLayout.wrapMotivoText(longReason)
@@ -265,10 +452,19 @@ class JustificationFeatureTest {
     private fun stampPdfWithJvmPdfBox(
         originalBytes: ByteArray,
         document: JustificationDocument,
-        fillDate: LocalDate
+        fillDate: LocalDate,
+        fortnight: JustificationFortnight = JustificationFortnight.FIRST,
+        firstFortnightCutoff: LocalDate? = null
     ): ByteArray {
         val rowsByPage = document.rows
-            .filter { JustificationRulesEngine.requiresJustification(it, fillDate) }
+            .filter {
+                JustificationRulesEngine.requiresJustification(
+                    row = it,
+                    fillDate = fillDate,
+                    fortnight = fortnight,
+                    firstFortnightCutoff = firstFortnightCutoff
+                )
+            }
             .groupBy { it.pageIndex }
 
         return PDDocument.load(originalBytes).use { pdfDoc ->
@@ -291,8 +487,9 @@ class JustificationFeatureTest {
                                 }
                             }
                         }
-                        if (row.reason.isNotBlank()) {
-                            val lines = JustificationPdfLayout.wrapMotivoText(row.reason)
+                        val finalMotivo = JustificationRulesEngine.buildPdfMotivo(row, document)
+                        if (finalMotivo.isNotBlank()) {
+                            val lines = JustificationPdfLayout.wrapMotivoText(finalMotivo)
                             stream.beginText()
                             stream.setFont(PDType1Font.HELVETICA, JustificationPdfLayout.SINGLE_LINE_FONT_SIZE)
                             stream.newLineAtOffset(

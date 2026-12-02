@@ -11,8 +11,8 @@ object DeveloperProfile {
     const val DEVELOPER_LOCATION = "Brasil"
     const val APP_NAME = "PontoSync"
     const val APPLICATION_ID = "br.com.pontosync"
-    const val VERSION_NAME = "1.1.0"
-    const val VERSION_CODE = 2
+    const val VERSION_NAME = "1.2.0"
+    const val VERSION_CODE = 3
     const val PRIVACY_SUMMARY =
         "Conformidade LGPD: Todo o processamento de PDFs de espelho de ponto e cálculo de verbas (V003, V154, V171, D036, C502) ocorre 100% localmente no dispositivo."
 }
