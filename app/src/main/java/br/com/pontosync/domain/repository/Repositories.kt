@@ -2,6 +2,10 @@ package br.com.pontosync.domain.repository
 
 import br.com.pontosync.domain.model.CompensationRequest
 import br.com.pontosync.domain.model.Holiday
+import br.com.pontosync.domain.model.NextPunchReminder
+import br.com.pontosync.domain.model.PunchReceipt
+import br.com.pontosync.domain.model.PunchReceiptSource
+import br.com.pontosync.domain.model.PunchReminderConfig
 import br.com.pontosync.domain.model.TimeCardSheet
 import br.com.pontosync.domain.model.UserEmailProfile
 import kotlinx.coroutines.flow.Flow
@@ -39,4 +43,31 @@ interface JustificationHistoryRepository {
     suspend fun getFirstFortnightCutoff(periodKey: String): LocalDate?
     suspend fun saveFirstFortnightCutoff(periodKey: String, cutoffDate: LocalDate)
     suspend fun clearFirstFortnightCutoff(periodKey: String)
+}
+
+interface PunchReceiptRepository {
+    fun observeReceipts(): Flow<List<PunchReceipt>>
+    suspend fun getAllReceipts(): List<PunchReceipt>
+    suspend fun saveReceipts(receipts: List<PunchReceipt>): Int
+    suspend fun deleteReceipt(nsr: String)
+    suspend fun extractAndParsePdfBytes(
+        bytes: ByteArray,
+        source: PunchReceiptSource = PunchReceiptSource.PDF_IMPORT
+    ): Result<List<PunchReceipt>>
+}
+
+interface PunchReminderConfigRepository {
+    fun observeConfig(): Flow<PunchReminderConfig>
+    suspend fun getConfig(): PunchReminderConfig
+    suspend fun saveConfig(config: PunchReminderConfig)
+}
+
+/**
+ * Contrato abstrato para agendamento de alertas no AlarmManager e envio de notificação de teste,
+ * mantendo ViewModels 100% desacopladas do framework Android.
+ */
+interface PunchReminderController {
+    suspend fun rescheduleNextReminder(): NextPunchReminder?
+    fun cancelReminders()
+    fun sendTestNotification()
 }

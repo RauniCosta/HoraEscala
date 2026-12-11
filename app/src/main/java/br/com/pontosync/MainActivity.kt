@@ -31,10 +31,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Schedule
@@ -53,6 +55,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,8 +74,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import br.com.pontosync.data.reminder.PunchReminderNotificationHelper
 import br.com.pontosync.di.appModule
 import br.com.pontosync.domain.model.DeveloperProfile
+import br.com.pontosync.domain.model.PunchReceiptSource
 import br.com.pontosync.domain.model.UserEmailProfile
 import br.com.pontosync.domain.repository.UserProfileRepository
 import br.com.pontosync.ui.components.EditorialHairline
@@ -83,10 +88,13 @@ import br.com.pontosync.ui.importer.ImportScreen
 import br.com.pontosync.ui.importer.ImportViewModel
 import br.com.pontosync.ui.justification.JustificationScreen
 import br.com.pontosync.ui.justification.JustificationViewModel
+import br.com.pontosync.ui.punch.PunchTrackerScreen
+import br.com.pontosync.ui.punch.PunchTrackerViewModel
 import br.com.pontosync.ui.schedule.ScheduleCompensationScreen
 import br.com.pontosync.ui.schedule.ScheduleCompensationViewModel
 import br.com.pontosync.ui.theme.PontoSyncTheme
 import br.com.pontosync.ui.theme.PontoSyncThemeDefaults
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.koin.android.ext.koin.androidContext
 import org.koin.androidx.compose.koinViewModel
@@ -103,13 +111,71 @@ class PontoSyncApplication : Application() {
     }
 }
 
+data class PendingAppLaunchAction(
+    val openPontoTab: Boolean = false,
+    val openPontoWeb: Boolean = false,
+    val sharedReceiptPdfUri: Uri? = null,
+    val sharedReceiptText: String? = null,
+    val eventId: Long = System.nanoTime()
+)
+
 class MainActivity : ComponentActivity() {
+
+    private val pendingLaunchAction = MutableStateFlow<PendingAppLaunchAction?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        PunchReminderNotificationHelper.ensureChannel(applicationContext)
+        handleIncomingIntent(intent)
         setContent {
             PontoSyncTheme {
-                PontoSyncAppRoot()
+                val launchAction by pendingLaunchAction.collectAsStateWithLifecycle()
+                PontoSyncAppRoot(
+                    pendingLaunchAction = launchAction,
+                    onConsumeLaunchAction = { pendingLaunchAction.value = null }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val openTab = intent.getBooleanExtra(PunchReminderNotificationHelper.EXTRA_OPEN_PONTO_TAB, false)
+        val openWeb = intent.getBooleanExtra(PunchReminderNotificationHelper.EXTRA_OPEN_PONTO_WEB, false)
+        if (openTab || openWeb) {
+            pendingLaunchAction.value = PendingAppLaunchAction(
+                openPontoTab = true,
+                openPontoWeb = openWeb
+            )
+            return
+        }
+
+        if (intent.action == Intent.ACTION_SEND) {
+            val type = intent.type.orEmpty()
+            if (type.contains("pdf", ignoreCase = true)) {
+                @Suppress("DEPRECATION")
+                val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                if (uri != null) {
+                    pendingLaunchAction.value = PendingAppLaunchAction(
+                        openPontoTab = true,
+                        sharedReceiptPdfUri = uri
+                    )
+                }
+            } else if (type.startsWith("text/", ignoreCase = true)) {
+                val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+                if (!text.isNullOrBlank()) {
+                    pendingLaunchAction.value = PendingAppLaunchAction(
+                        openPontoTab = true,
+                        sharedReceiptText = text
+                    )
+                }
             }
         }
     }
@@ -124,18 +190,24 @@ private data class NavTabItem(
 
 private val NAV_TABS = listOf(
     NavTabItem(0, "Saldo", Icons.Filled.Schedule, Icons.Outlined.Schedule),
-    NavTabItem(1, "Importar", Icons.Filled.Description, Icons.Outlined.Description),
-    NavTabItem(2, "Agenda", Icons.Filled.CalendarToday, Icons.Outlined.CalendarToday),
-    NavTabItem(3, "Justificar", Icons.Filled.EditNote, Icons.Outlined.EditNote)
+    NavTabItem(1, "Ponto", Icons.Filled.Fingerprint, Icons.Outlined.Fingerprint),
+    NavTabItem(2, "Importar", Icons.Filled.Description, Icons.Outlined.Description),
+    NavTabItem(3, "Agenda", Icons.Filled.CalendarToday, Icons.Outlined.CalendarToday),
+    NavTabItem(4, "Justificar", Icons.Filled.EditNote, Icons.Outlined.EditNote)
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PontoSyncAppRoot() {
+fun PontoSyncAppRoot(
+    pendingLaunchAction: PendingAppLaunchAction? = null,
+    onConsumeLaunchAction: () -> Unit = {}
+) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var openPontoWebOnTab by rememberSaveable { mutableStateOf(false) }
     var showDeveloperDialog by rememberSaveable { mutableStateOf(false) }
     var showProfileDialog by rememberSaveable { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
     val palette = PontoSyncThemeDefaults.palette
     val scope = rememberCoroutineScope()
 
@@ -143,14 +215,37 @@ fun PontoSyncAppRoot() {
     val savedProfile by profileRepository.observeProfile().collectAsStateWithLifecycle(initialValue = UserEmailProfile())
 
     val dashboardViewModel: DashboardViewModel = koinViewModel()
+    val punchTrackerViewModel: PunchTrackerViewModel = koinViewModel()
     val importViewModel: ImportViewModel = koinViewModel()
     val scheduleViewModel: ScheduleCompensationViewModel = koinViewModel()
     val justificationViewModel: JustificationViewModel = koinViewModel()
 
     val dashboardState by dashboardViewModel.uiState.collectAsStateWithLifecycle()
+    val punchState by punchTrackerViewModel.uiState.collectAsStateWithLifecycle()
     val importState by importViewModel.uiState.collectAsStateWithLifecycle()
     val scheduleState by scheduleViewModel.uiState.collectAsStateWithLifecycle()
     val justificationState by justificationViewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(pendingLaunchAction?.eventId) {
+        val action = pendingLaunchAction ?: return@LaunchedEffect
+        if (action.openPontoTab) {
+            selectedTab = 1
+        }
+        if (action.openPontoWeb) {
+            openPontoWebOnTab = true
+        }
+        action.sharedReceiptPdfUri?.let { uri ->
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull()?.let { bytes ->
+                punchTrackerViewModel.importReceiptPdfBytes(bytes, PunchReceiptSource.SHARE_INTENT)
+            }
+        }
+        action.sharedReceiptText?.let { sharedText ->
+            punchTrackerViewModel.captureReceiptText(sharedText, PunchReceiptSource.SHARE_INTENT)
+        }
+        onConsumeLaunchAction()
+    }
 
     if (showDeveloperDialog) {
         DeveloperInfoDialog(onDismiss = { showDeveloperDialog = false })
@@ -203,11 +298,28 @@ fun PontoSyncAppRoot() {
                     onToggleMonth = dashboardViewModel::toggleExpandMonth,
                     onDeleteMonth = dashboardViewModel::deleteTimeCard,
                     onDeleteCompensation = dashboardViewModel::deleteCompensation,
-                    onNavigateToSchedule = { selectedTab = 2 },
-                    onNavigateToImport = { selectedTab = 1 },
+                    onNavigateToSchedule = { selectedTab = 3 },
+                    onNavigateToImport = { selectedTab = 2 },
                     modifier = Modifier.padding(innerPadding)
                 )
-                1 -> ImportScreen(
+                1 -> PunchTrackerScreen(
+                    uiState = punchState,
+                    openPortalInitially = openPontoWebOnTab,
+                    onConsumedInitialPortalOpen = { openPontoWebOnTab = false },
+                    onImportReceiptPdfBytes = punchTrackerViewModel::importReceiptPdfBytes,
+                    onCaptureReceiptText = punchTrackerViewModel::captureReceiptText,
+                    onDeleteReceipt = punchTrackerViewModel::deleteReceipt,
+                    onSetRemindersEnabled = punchTrackerViewModel::setRemindersEnabled,
+                    onSetScaleCode = punchTrackerViewModel::setScaleCode,
+                    onSetLeadMinutes = punchTrackerViewModel::setLeadMinutes,
+                    onSetSkipHolidays = punchTrackerViewModel::setSkipHolidays,
+                    onSetSkipCompensations = punchTrackerViewModel::setSkipCompensations,
+                    onSendTestNotification = punchTrackerViewModel::sendTestNotification,
+                    onToggleExpandDay = punchTrackerViewModel::toggleExpandDay,
+                    onClearPortalBanner = punchTrackerViewModel::clearPortalBanner,
+                    modifier = Modifier.padding(innerPadding)
+                )
+                2 -> ImportScreen(
                     uiState = importState,
                     onImportPdfBytes = importViewModel::importPdfBytes,
                     onImportAllSamples = importViewModel::importAllFiveSamples,
@@ -215,7 +327,7 @@ fun PontoSyncAppRoot() {
                     onDeleteMonth = importViewModel::deleteTimeCard,
                     modifier = Modifier.padding(innerPadding)
                 )
-                2 -> ScheduleCompensationScreen(
+                3 -> ScheduleCompensationScreen(
                     uiState = scheduleState,
                     onChangeMonth = scheduleViewModel::changeCalendarMonth,
                     onToggleDate = scheduleViewModel::toggleCalendarDate,

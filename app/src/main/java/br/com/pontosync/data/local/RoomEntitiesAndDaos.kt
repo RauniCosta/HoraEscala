@@ -8,6 +8,8 @@ import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "time_cards")
@@ -40,6 +42,23 @@ data class CompensationRequestEntity(
     val coordinatorEmail: String,
     val status: String,
     val createdAtEpochMillis: Long
+)
+
+@Entity(tableName = "punch_receipts")
+data class PunchReceiptEntity(
+    @PrimaryKey
+    val nsr: String,
+    val isoDate: String,
+    val time: String,
+    val employerName: String,
+    val employerCnpj: String,
+    val location: String,
+    val employeeName: String,
+    val employeeCpf: String,
+    val inpi: String,
+    val authHash: String,
+    val source: String,
+    val capturedAtEpochMillis: Long
 )
 
 @Dao
@@ -84,17 +103,63 @@ interface CompensationDao {
     suspend fun deleteById(id: Long)
 }
 
+@Dao
+interface PunchReceiptDao {
+    @Query("SELECT * FROM punch_receipts ORDER BY isoDate DESC, time DESC, nsr DESC")
+    fun observeAll(): Flow<List<PunchReceiptEntity>>
+
+    @Query("SELECT * FROM punch_receipts ORDER BY isoDate DESC, time DESC, nsr DESC")
+    suspend fun getAll(): List<PunchReceiptEntity>
+
+    @Query("SELECT nsr FROM punch_receipts")
+    suspend fun getAllNsrs(): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<PunchReceiptEntity>)
+
+    @Query("DELETE FROM punch_receipts WHERE nsr = :nsr")
+    suspend fun deleteByNsr(nsr: String)
+}
+
 @Database(
     entities = [
         TimeCardEntity::class,
         HolidayEntity::class,
-        CompensationRequestEntity::class
+        CompensationRequestEntity::class,
+        PunchReceiptEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class PontoSyncDatabase : RoomDatabase() {
     abstract fun timeCardDao(): TimeCardDao
     abstract fun holidayDao(): HolidayDao
     abstract fun compensationDao(): CompensationDao
+    abstract fun punchReceiptDao(): PunchReceiptDao
+
+    companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `punch_receipts` (
+                        `nsr` TEXT NOT NULL,
+                        `isoDate` TEXT NOT NULL,
+                        `time` TEXT NOT NULL,
+                        `employerName` TEXT NOT NULL,
+                        `employerCnpj` TEXT NOT NULL,
+                        `location` TEXT NOT NULL,
+                        `employeeName` TEXT NOT NULL,
+                        `employeeCpf` TEXT NOT NULL,
+                        `inpi` TEXT NOT NULL,
+                        `authHash` TEXT NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `capturedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`nsr`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+    }
 }
