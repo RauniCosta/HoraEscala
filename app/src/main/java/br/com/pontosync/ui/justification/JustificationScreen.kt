@@ -67,6 +67,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import br.com.pontosync.domain.model.DebitIncidentItem
+import br.com.pontosync.domain.model.DetectedMonthDeviation
 import br.com.pontosync.domain.model.DurationFormatter
 import br.com.pontosync.domain.model.ImparBalanceEvaluation
 import br.com.pontosync.domain.model.ImparBalanceImpact
@@ -106,6 +108,7 @@ fun JustificationScreen(
     onUpdateSenderName: (String) -> Unit,
     onUpdateRecipientEmail: (String) -> Unit,
     onExportPdf: ((ByteArray, String, CoordinatorSharePayload) -> Unit) -> Unit,
+    onOpenModel3Letter: (List<DebitIncidentItem>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -162,6 +165,11 @@ fun JustificationScreen(
                         isError = uiState.isError,
                         icon = if (uiState.isError) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle
                     )
+                }
+            }
+            if (uiState.preparedDeviations.isNotEmpty()) {
+                item {
+                    PreparedPreJustificationsPreviewCard(deviations = uiState.preparedDeviations)
                 }
             }
             item {
@@ -251,6 +259,14 @@ fun JustificationScreen(
             if (uiState.ignoredFutureAbsences.isNotEmpty()) {
                 item {
                     IgnoredFutureAbsencesSection(rows = uiState.ignoredFutureAbsences)
+                }
+            }
+            if (uiState.debitIncidentsForLetter.isNotEmpty()) {
+                item {
+                    Model3LetterHandoffCard(
+                        incidents = uiState.debitIncidentsForLetter,
+                        onOpenModel3 = { onOpenModel3Letter(uiState.debitIncidentsForLetter) }
+                    )
                 }
             }
             item {
@@ -367,6 +383,92 @@ private fun JustificationDropzone(
             onClick = onSelectPdf,
             enabled = !isLoading
         )
+    }
+}
+
+@Composable
+private fun PreparedPreJustificationsPreviewCard(deviations: List<DetectedMonthDeviation>) {
+    val palette = PontoSyncThemeDefaults.palette
+    val prepared = deviations.count { it.isPrepared }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        EditorialSectionHeader(
+            title = "Pré-justificativas prontas das marcações",
+            trailing = {
+                Text(
+                    text = "$prepared/${deviations.size}",
+                    style = MaterialTheme.typography.labelMedium.merge(TabularNumberStyle),
+                    color = palette.credit
+                )
+            }
+        )
+        EditorialSheet {
+            deviations.forEachIndexed { idx, dev ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${HumanDateFormatter.formatShortDate(dev.isoDate)} · ${dev.dayOfWeek} · ${dev.detectedType.label}",
+                            style = MaterialTheme.typography.bodyMedium.merge(TabularNumberStyle),
+                            color = palette.inkPrimary
+                        )
+                        Text(
+                            text = dev.draft?.reason?.ifBlank { "Aguardando preparo na aba Ponto" }
+                                ?: "Aguardando preparo na aba Ponto",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (dev.isPrepared) palette.credit else palette.inkMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = if (dev.isPrepared) "Pronto" else "Pendente",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (dev.isPrepared) palette.credit else palette.inkMuted
+                    )
+                }
+                if (idx < deviations.lastIndex) {
+                    EditorialHairline(modifier = Modifier.padding(horizontal = 16.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Model3LetterHandoffCard(
+    incidents: List<DebitIncidentItem>,
+    onOpenModel3: () -> Unit
+) {
+    val palette = PontoSyncThemeDefaults.palette
+    EditorialSheet(containerColor = palette.debitWash.copy(alpha = 0.7f)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "${incidents.size} falta(s)/atraso(s) (> 15 min)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.debit
+                )
+                Text(
+                    text = "Envie diretamente para a Carta Modelo 3 (lançamento a débito no banco).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.inkSecondary
+                )
+            }
+            TextButton(onClick = onOpenModel3) {
+                Text("Gerar Carta →", style = MaterialTheme.typography.labelLarge, color = palette.debit)
+            }
+        }
     }
 }
 

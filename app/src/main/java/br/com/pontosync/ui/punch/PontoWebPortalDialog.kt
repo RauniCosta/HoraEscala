@@ -5,12 +5,15 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Message
 import android.util.Base64
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,12 +28,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -67,10 +71,10 @@ import okhttp3.Request
 private const val TRUSTED_PONTOWEB_HOST = "pontoweb.sp.senac.br"
 
 /**
- * Portal integrado do PontoWeb Senac com coleta automática de comprovantes:
- * 1. Observa o DOM da página para capturar comprovantes exibidos em tela (Portaria 671 / NSR).
- * 2. Intercepta downloads PDF diretos (com cookies da sessão) e URLs blob:/data:.
- * 3. Permite captura manual em 1 toque e fallback para abrir no navegador externo.
+ * Portal integrado do PontoWeb Senac com correção de carregamento para SPAs/SSO corporativos:
+ * - User-Agent Chrome Android sem marcador "; wv)" (evita bloqueio/travamento em SSO/WAF).
+ * - Suporte a janelas secundárias/popups (onCreateWindow) e MIXED_CONTENT_COMPATIBILITY_MODE.
+ * - Observação automática do DOM (NSR + data/hora), interceptação de PDFs/blob: e fallback 1-toque para o Chrome.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -87,6 +91,8 @@ fun PontoWebPortalDialog(
     val httpClient = remember { OkHttpClient() }
 
     var pageProgress by remember { mutableIntStateOf(0) }
+    var currentHost by remember { mutableStateOf(TRUSTED_PONTOWEB_HOST) }
+    var loadErrorMessage by remember { mutableStateOf<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var pendingGeoCallback by remember { mutableStateOf<Pair<String, GeolocationPermissions.Callback>?>(null) }
 
@@ -104,6 +110,7 @@ fun PontoWebPortalDialog(
 
     DisposableEffect(Unit) {
         onDispose {
+            webViewRef?.stopLoading()
             webViewRef?.destroy()
             webViewRef = null
         }
@@ -130,9 +137,9 @@ fun PontoWebPortalDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(palette.surface)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     IconButton(onClick = onDismiss) {
                         Icon(
@@ -143,14 +150,14 @@ fun PontoWebPortalDialog(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "PontoWeb · Coleta automática",
+                            text = "PontoWeb",
                             style = MaterialTheme.typography.titleMedium,
                             color = palette.inkPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = TRUSTED_PONTOWEB_HOST,
+                            text = currentHost,
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.inkMuted,
                             maxLines = 1,
@@ -158,9 +165,7 @@ fun PontoWebPortalDialog(
                         )
                     }
                     TextButton(
-                        onClick = {
-                            webViewRef?.evaluateJavascript(MANUAL_SCAN_JS, null)
-                        }
+                        onClick = { webViewRef?.evaluateJavascript(MANUAL_SCAN_JS, null) }
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.DocumentScanner,
@@ -177,13 +182,25 @@ fun PontoWebPortalDialog(
                     }
                     IconButton(
                         onClick = {
+                            loadErrorMessage = null
+                            webViewRef?.reload()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = "Recarregar página",
+                            tint = palette.inkSecondary
+                        )
+                    }
+                    IconButton(
+                        onClick = {
                             val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))
                             runCatching { context.startActivity(browserIntent) }
                         }
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.OpenInBrowser,
-                            contentDescription = "Abrir no navegador externo",
+                            contentDescription = "Abrir no Chrome",
                             tint = palette.inkSecondary
                         )
                     }
@@ -196,6 +213,45 @@ fun PontoWebPortalDialog(
                         color = palette.credit,
                         trackColor = palette.surfaceSubtle
                     )
+                }
+
+                if (!loadErrorMessage.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(palette.debitWash)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ErrorOutline,
+                                contentDescription = null,
+                                tint = palette.debit,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = loadErrorMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.debit,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))
+                                runCatching { context.startActivity(browserIntent) }
+                            }
+                        ) {
+                            Text("Abrir no Chrome", style = MaterialTheme.typography.labelMedium, color = palette.debit)
+                        }
+                    }
                 }
 
                 if (!captureBannerMessage.isNullOrBlank()) {
@@ -237,12 +293,19 @@ fun PontoWebPortalDialog(
 
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
-                                settings.databaseEnabled = true
+                                settings.javaScriptCanOpenWindowsAutomatically = true
+                                settings.setSupportMultipleWindows(true)
+                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                settings.cacheMode = WebSettings.LOAD_DEFAULT
                                 settings.setGeolocationEnabled(true)
                                 settings.loadWithOverviewMode = true
                                 settings.useWideViewPort = true
                                 settings.builtInZoomControls = true
                                 settings.displayZoomControls = false
+                                // Remove "; wv)" para evitar travamentos em SPAs/SSO corporativos
+                                settings.userAgentString = settings.userAgentString
+                                    .replace("; wv", "")
+                                    .replace("Version/4.0 ", "")
 
                                 val bridge = PontoWebReceiptJsBridge(
                                     onTextCaptured = { text ->
@@ -265,6 +328,33 @@ fun PontoWebPortalDialog(
                                 webChromeClient = object : WebChromeClient() {
                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                         pageProgress = newProgress
+                                    }
+
+                                    override fun onCreateWindow(
+                                        view: WebView?,
+                                        isDialog: Boolean,
+                                        isUserGesture: Boolean,
+                                        resultMsg: Message?
+                                    ): Boolean {
+                                        val parentView = view ?: return false
+                                        val tempWebView = WebView(ctx).apply {
+                                            webViewClient = object : WebViewClient() {
+                                                override fun shouldOverrideUrlLoading(
+                                                    v: WebView?,
+                                                    request: WebResourceRequest?
+                                                ): Boolean {
+                                                    val targetUrl = request?.url?.toString()
+                                                    if (!targetUrl.isNullOrBlank()) {
+                                                        parentView.loadUrl(targetUrl)
+                                                    }
+                                                    return true
+                                                }
+                                            }
+                                        }
+                                        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                        transport.webView = tempWebView
+                                        resultMsg.sendToTarget()
+                                        return true
                                     }
 
                                     override fun onGeolocationPermissionsShowPrompt(
@@ -305,14 +395,32 @@ fun PontoWebPortalDialog(
                                         view: WebView?,
                                         request: WebResourceRequest?
                                     ): Boolean {
+                                        val uri = request?.url ?: return false
+                                        val scheme = uri.scheme.orEmpty().lowercase()
+                                        if (scheme != "http" && scheme != "https") {
+                                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                                            return true
+                                        }
                                         return false
                                     }
 
                                     override fun onPageFinished(view: WebView?, url: String?) {
                                         super.onPageFinished(view, url)
+                                        loadErrorMessage = null
                                         val host = url?.let { Uri.parse(it).host }.orEmpty()
+                                        if (host.isNotBlank()) currentHost = host
                                         if (host.equals(TRUSTED_PONTOWEB_HOST, ignoreCase = true)) {
                                             view?.evaluateJavascript(AUTO_CAPTURE_OBSERVER_JS, null)
+                                        }
+                                    }
+
+                                    override fun onReceivedError(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                        error: WebResourceError?
+                                    ) {
+                                        if (request?.isForMainFrame == true) {
+                                            loadErrorMessage = "Falha ao carregar (${error?.description ?: "conexão"}). Tente recarregar ou abrir no Chrome."
                                         }
                                     }
                                 }
@@ -361,16 +469,12 @@ private class PontoWebReceiptJsBridge(
 ) {
     @JavascriptInterface
     fun onPageTextCaptured(text: String) {
-        if (text.isNotBlank()) {
-            onTextCaptured(text)
-        }
+        if (text.isNotBlank()) onTextCaptured(text)
     }
 
     @JavascriptInterface
     fun onPdfBase64Captured(base64DataUrl: String) {
-        if (base64DataUrl.isNotBlank()) {
-            onPdfBase64Captured(base64DataUrl)
-        }
+        if (base64DataUrl.isNotBlank()) onPdfBase64Captured(base64DataUrl)
     }
 }
 

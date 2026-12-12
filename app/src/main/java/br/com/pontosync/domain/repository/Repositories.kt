@@ -3,6 +3,7 @@ package br.com.pontosync.domain.repository
 import br.com.pontosync.domain.model.CompensationRequest
 import br.com.pontosync.domain.model.Holiday
 import br.com.pontosync.domain.model.NextPunchReminder
+import br.com.pontosync.domain.model.PreJustificationDraft
 import br.com.pontosync.domain.model.PunchReceipt
 import br.com.pontosync.domain.model.PunchReceiptSource
 import br.com.pontosync.domain.model.PunchReminderConfig
@@ -70,4 +71,11 @@ interface PunchReminderController {
     suspend fun rescheduleNextReminder(): NextPunchReminder?
     fun cancelReminders()
     fun sendTestNotification()
+}
+
+interface PreJustificationRepository {
+    fun observeDrafts(): Flow<List<PreJustificationDraft>>
+    suspend fun getAllDrafts(): List<PreJustificationDraft>
+    suspend fun saveDraft(draft: PreJustificationDraft)
+    suspend fun deleteDraft(isoDate: String)
 }

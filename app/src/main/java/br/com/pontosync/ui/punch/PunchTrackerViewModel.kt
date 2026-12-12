@@ -4,19 +4,25 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.pontosync.data.local.InMemoryPunchReminderConfigRepository
 import br.com.pontosync.data.reminder.NoOpPunchReminderController
+import br.com.pontosync.data.repository.InMemoryPreJustificationRepository
 import br.com.pontosync.domain.model.CompensationRequest
 import br.com.pontosync.domain.model.DailyPunchTrackingSummary
+import br.com.pontosync.domain.model.DetectedMonthDeviation
 import br.com.pontosync.domain.model.Holiday
+import br.com.pontosync.domain.model.JustificationType
 import br.com.pontosync.domain.model.NextPunchReminder
+import br.com.pontosync.domain.model.PreJustificationDraft
 import br.com.pontosync.domain.model.PunchReceipt
 import br.com.pontosync.domain.model.PunchReceiptSource
 import br.com.pontosync.domain.model.PunchReminderConfig
 import br.com.pontosync.domain.parser.PunchReceiptParser
 import br.com.pontosync.domain.repository.CompensationRepository
 import br.com.pontosync.domain.repository.HolidayRepository
+import br.com.pontosync.domain.repository.PreJustificationRepository
 import br.com.pontosync.domain.repository.PunchReceiptRepository
 import br.com.pontosync.domain.repository.PunchReminderConfigRepository
 import br.com.pontosync.domain.repository.PunchReminderController
+import br.com.pontosync.domain.usecase.BuildPreJustificationsAndForecastUseCase
 import br.com.pontosync.domain.usecase.ComputeNextPunchReminderUseCase
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,11 +32,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.YearMonth
 
 data class PunchTrackerUiState(
     val config: PunchReminderConfig = PunchReminderConfig(),
     val todayTracking: DailyPunchTrackingSummary? = null,
     val nextReminder: NextPunchReminder? = null,
+    val monthDeviations: List<DetectedMonthDeviation> = emptyList(),
+    val expandedDeviationIso: String? = null,
     val dailyHistory: List<DailyPunchTrackingSummary> = emptyList(),
     val totalReceiptsCount: Int = 0,
     val expandedDayIso: String? = null,
@@ -48,6 +57,8 @@ class PunchTrackerViewModel(
     private val reminderController: PunchReminderController = NoOpPunchReminderController(),
     private val parser: PunchReceiptParser = PunchReceiptParser(),
     private val computeUseCase: ComputeNextPunchReminderUseCase = ComputeNextPunchReminderUseCase(),
+    private val preJustificationRepository: PreJustificationRepository = InMemoryPreJustificationRepository(),
+    private val buildForecastUseCase: BuildPreJustificationsAndForecastUseCase = BuildPreJustificationsAndForecastUseCase(computeUseCase),
     private val nowProvider: () -> LocalDateTime = { LocalDateTime.now() }
 ) : ViewModel() {
 
@@ -61,15 +72,17 @@ class PunchTrackerViewModel(
                 receiptRepository.observeReceipts(),
                 configRepository.observeConfig(),
                 holidayRepository.observeHolidaysForYear(currentYear),
-                compensationRepository.observeCompensations()
-            ) { receipts, config, holidays, compensations ->
-                buildSnapshot(receipts, config, holidays, compensations)
+                compensationRepository.observeCompensations(),
+                preJustificationRepository.observeDrafts()
+            ) { receipts, config, holidays, compensations, drafts ->
+                buildSnapshot(receipts, config, holidays, compensations, drafts)
             }.collect { snapshot ->
                 _uiState.update { current ->
                     current.copy(
                         config = snapshot.config,
                         todayTracking = snapshot.todayTracking,
                         nextReminder = snapshot.nextReminder,
+                        monthDeviations = snapshot.monthDeviations,
                         dailyHistory = snapshot.dailyHistory,
                         totalReceiptsCount = snapshot.totalReceiptsCount
                     )
@@ -186,6 +199,53 @@ class PunchTrackerViewModel(
         }
     }
 
+    fun toggleExpandDeviation(isoDate: String) {
+        _uiState.update { state ->
+            val next = if (state.expandedDeviationIso == isoDate) null else isoDate
+            state.copy(expandedDeviationIso = next)
+        }
+    }
+
+    fun savePreJustification(
+        isoDate: String,
+        expectedType: JustificationType,
+        reason: String,
+        missingPunchTime: String = "",
+        balanceReason: String = ""
+    ) {
+        viewModelScope.launch {
+            val missingMap = if (expectedType == JustificationType.IMPAR && missingPunchTime.isNotBlank()) {
+                mapOf(1 to formatTimeInput(missingPunchTime))
+            } else {
+                emptyMap()
+            }
+            preJustificationRepository.saveDraft(
+                PreJustificationDraft(
+                    isoDate = isoDate,
+                    expectedType = expectedType,
+                    reason = reason.trim(),
+                    missingPunches = missingMap,
+                    balanceReason = balanceReason.trim(),
+                    updatedAtEpochMillis = System.currentTimeMillis()
+                )
+            )
+            _uiState.update {
+                it.copy(
+                    statusMessage = "Pré-justificativa salva — será preenchida automaticamente ao subir o PDF do RH.",
+                    isError = false
+                )
+            }
+        }
+    }
+
+    private fun formatTimeInput(raw: String): String {
+        val digits = raw.filter { it.isDigit() }.take(4)
+        return when {
+            digits.length <= 2 -> digits
+            else -> "${digits.substring(0, 2)}:${digits.substring(2)}"
+        }
+    }
+
     fun clearPortalBanner() {
         _uiState.update { it.copy(portalCaptureBanner = null) }
     }
@@ -237,6 +297,7 @@ class PunchTrackerViewModel(
         val config: PunchReminderConfig,
         val todayTracking: DailyPunchTrackingSummary,
         val nextReminder: NextPunchReminder?,
+        val monthDeviations: List<DetectedMonthDeviation>,
         val dailyHistory: List<DailyPunchTrackingSummary>,
         val totalReceiptsCount: Int
     )
@@ -245,13 +306,15 @@ class PunchTrackerViewModel(
         receipts: List<PunchReceipt>,
         config: PunchReminderConfig,
         holidays: List<Holiday>,
-        compensations: List<CompensationRequest>
+        compensations: List<CompensationRequest>,
+        drafts: List<PreJustificationDraft>
     ): Snapshot {
         val now = nowProvider()
         val today = now.toLocalDate()
         val holidaysMap = holidays.associateBy { it.date }
         val compensationsMap = compensations.associateBy { it.targetDate }
         val receiptsByDate = receipts.groupBy { it.isoDate }
+        val draftsByDate = drafts.associateBy { it.isoDate }
 
         val todayTracking = computeUseCase.buildDailyTracking(
             date = today,
@@ -265,6 +328,22 @@ class PunchTrackerViewModel(
             now = now,
             config = config,
             collectedReceipts = receipts,
+            holidaysByIsoDate = holidaysMap,
+            compensationsByIsoDate = compensationsMap
+        )
+
+        // Usa o mês mais recente com comprovantes (ou o mês atual) para preparar pré-justificativas
+        val targetYearMonth = receipts.maxByOrNull { it.isoDate }
+            ?.referenceYearMonth
+            ?.let { runCatching { YearMonth.parse(it) }.getOrNull() }
+            ?: YearMonth.from(today)
+
+        val monthDeviations = buildForecastUseCase.detectMonthDeviations(
+            yearMonth = targetYearMonth,
+            today = today,
+            receipts = receipts,
+            draftsByIsoDate = draftsByDate,
+            scaleCode = config.scaleCode,
             holidaysByIsoDate = holidaysMap,
             compensationsByIsoDate = compensationsMap
         )
@@ -286,6 +365,7 @@ class PunchTrackerViewModel(
             config = config,
             todayTracking = todayTracking,
             nextReminder = nextReminder,
+            monthDeviations = monthDeviations,
             dailyHistory = dailyHistory,
             totalReceiptsCount = receipts.size
         )

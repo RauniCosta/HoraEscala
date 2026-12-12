@@ -61,6 +61,17 @@ data class PunchReceiptEntity(
     val capturedAtEpochMillis: Long
 )
 
+@Entity(tableName = "pre_justifications")
+data class PreJustificationEntity(
+    @PrimaryKey
+    val isoDate: String,
+    val expectedType: String,
+    val reason: String,
+    val missingPunchesJson: String,
+    val balanceReason: String,
+    val updatedAtEpochMillis: Long
+)
+
 @Dao
 interface TimeCardDao {
     @Query("SELECT * FROM time_cards ORDER BY referenceYearMonth ASC")
@@ -121,14 +132,30 @@ interface PunchReceiptDao {
     suspend fun deleteByNsr(nsr: String)
 }
 
+@Dao
+interface PreJustificationDao {
+    @Query("SELECT * FROM pre_justifications ORDER BY isoDate ASC")
+    fun observeAll(): Flow<List<PreJustificationEntity>>
+
+    @Query("SELECT * FROM pre_justifications ORDER BY isoDate ASC")
+    suspend fun getAll(): List<PreJustificationEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: PreJustificationEntity)
+
+    @Query("DELETE FROM pre_justifications WHERE isoDate = :isoDate")
+    suspend fun deleteByIsoDate(isoDate: String)
+}
+
 @Database(
     entities = [
         TimeCardEntity::class,
         HolidayEntity::class,
         CompensationRequestEntity::class,
-        PunchReceiptEntity::class
+        PunchReceiptEntity::class,
+        PreJustificationEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class PontoSyncDatabase : RoomDatabase() {
@@ -136,6 +163,7 @@ abstract class PontoSyncDatabase : RoomDatabase() {
     abstract fun holidayDao(): HolidayDao
     abstract fun compensationDao(): CompensationDao
     abstract fun punchReceiptDao(): PunchReceiptDao
+    abstract fun preJustificationDao(): PreJustificationDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -156,6 +184,24 @@ abstract class PontoSyncDatabase : RoomDatabase() {
                         `source` TEXT NOT NULL,
                         `capturedAtEpochMillis` INTEGER NOT NULL,
                         PRIMARY KEY(`nsr`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pre_justifications` (
+                        `isoDate` TEXT NOT NULL,
+                        `expectedType` TEXT NOT NULL,
+                        `reason` TEXT NOT NULL,
+                        `missingPunchesJson` TEXT NOT NULL,
+                        `balanceReason` TEXT NOT NULL,
+                        `updatedAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`isoDate`)
                     )
                     """.trimIndent()
                 )

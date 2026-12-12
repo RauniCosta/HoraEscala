@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import br.com.pontosync.domain.model.CompensationRequest
 import br.com.pontosync.domain.model.DurationFormatter
+import br.com.pontosync.domain.model.MonthForecastSummary
 import br.com.pontosync.domain.model.OverallBalanceReport
 import br.com.pontosync.domain.model.TimeCardSheet
 import br.com.pontosync.domain.model.VerbaCode
@@ -83,14 +84,27 @@ fun DashboardScreen(
     ) {
         item {
             BalanceEditorialHero(
-                report = uiState.balanceReport,
-                scaleTag = scaleTag,
-                hasSheets = uiState.sheets.isNotEmpty(),
+                uiState = uiState,
+                scaleTag = scaleTag ?: uiState.activeScaleCode,
+                hasSheets = uiState.sheets.isNotEmpty() || uiState.openForecastMonths.isNotEmpty(),
                 onPrimaryAction = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    if (uiState.sheets.isEmpty()) onNavigateToImport() else onNavigateToSchedule()
+                    if (uiState.sheets.isEmpty() && uiState.openForecastMonths.isEmpty()) {
+                        onNavigateToImport()
+                    } else {
+                        onNavigateToSchedule()
+                    }
                 }
             )
+        }
+
+        if (uiState.openForecastMonths.isNotEmpty()) {
+            item {
+                OpenForecastMonthsSection(
+                    forecasts = uiState.openForecastMonths,
+                    onImportToHomologate = onNavigateToImport
+                )
+            }
         }
 
         item {
@@ -127,13 +141,16 @@ fun DashboardScreen(
 
 @Composable
 private fun BalanceEditorialHero(
-    report: OverallBalanceReport,
+    uiState: DashboardUiState,
     scaleTag: String?,
     hasSheets: Boolean,
     onPrimaryAction: () -> Unit
 ) {
     val palette = PontoSyncThemeDefaults.palette
-    val isPositive = report.availableMinutesToSchedule >= 0
+    val report = uiState.balanceReport
+    val hasForecast = uiState.openForecastMonths.isNotEmpty()
+    val effectiveBalance = if (hasForecast) uiState.projectedAvailableMinutes else report.availableMinutesToSchedule
+    val isPositive = effectiveBalance >= 0
     val statusAccent = if (isPositive) palette.credit else palette.debit
 
     Column(
@@ -159,7 +176,11 @@ private fun BalanceEditorialHero(
                             .background(statusAccent, CircleShape)
                     )
                     Text(
-                        text = if (isPositive) "Saldo disponível" else "Saldo a repor",
+                        text = when {
+                            hasForecast -> "Saldo projetado"
+                            isPositive -> "Saldo homologado"
+                            else -> "Saldo a repor"
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         color = palette.inkSecondary,
                         fontWeight = FontWeight.Medium
@@ -175,7 +196,7 @@ private fun BalanceEditorialHero(
             }
 
             Text(
-                text = report.formattedAvailableBalance,
+                text = if (hasForecast) uiState.formattedProjectedBalance else report.formattedAvailableBalance,
                 style = MaterialTheme.typography.displayLarge,
                 color = if (isPositive) palette.inkPrimary else palette.debit
             )
@@ -193,7 +214,7 @@ private fun BalanceEditorialHero(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Nos espelhos",
+                    text = "Homologado",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.inkMuted
                 )
@@ -212,7 +233,33 @@ private fun BalanceEditorialHero(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(start = 16.dp)
+                    .padding(horizontal = 12.dp)
+            ) {
+                Text(
+                    text = "Previsão",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.inkMuted
+                )
+                Text(
+                    text = if (hasForecast) uiState.formattedOpenForecastNet else "00:00",
+                    style = MaterialTheme.typography.titleMedium.merge(TabularNumberStyle),
+                    color = when {
+                        !hasForecast -> palette.inkMuted
+                        uiState.openForecastNetMinutes >= 0 -> palette.credit
+                        else -> palette.debit
+                    }
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(28.dp)
+                    .background(palette.hairline)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 12.dp)
             ) {
                 Text(
                     text = "Agendado",
@@ -232,10 +279,64 @@ private fun BalanceEditorialHero(
         }
 
         PrimaryInkButton(
-            text = if (hasSheets) "Agendar compensação" else "Importar primeiro espelho",
+            text = if (hasSheets) "Emitir carta de compensação / débito" else "Importar espelho na Central",
             icon = if (hasSheets) Icons.Outlined.CalendarToday else Icons.Outlined.Description,
             onClick = onPrimaryAction
         )
+    }
+}
+
+@Composable
+private fun OpenForecastMonthsSection(
+    forecasts: List<MonthForecastSummary>,
+    onImportToHomologate: () -> Unit
+) {
+    val palette = PontoSyncThemeDefaults.palette
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        EditorialSectionHeader(
+            title = "Previsão em aberto (aguardando espelho)",
+            trailing = {
+                TextButton(
+                    onClick = onImportToHomologate,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                ) {
+                    Text("Homologar →", style = MaterialTheme.typography.labelMedium, color = palette.inkPrimary)
+                }
+            }
+        )
+        EditorialSheet(containerColor = palette.surfaceSubtle.copy(alpha = 0.55f)) {
+            forecasts.forEachIndexed { idx, f ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = HumanDateFormatter.formatYearMonth(f.referenceYearMonth),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = palette.inkPrimary
+                        )
+                        Text(
+                            text = "${f.receiptsCount} comprovante(s) em ${f.daysTracked} dia(s) · não homologado",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.inkSecondary
+                        )
+                    }
+                    Text(
+                        text = f.formattedEstimatedNet,
+                        style = MaterialTheme.typography.titleMedium.merge(TabularNumberStyle),
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (f.estimatedNetMinutes >= 0) palette.credit else palette.debit
+                    )
+                }
+                if (idx < forecasts.lastIndex) {
+                    EditorialHairline(modifier = Modifier.padding(horizontal = 16.dp))
+                }
+            }
+        }
     }
 }
 

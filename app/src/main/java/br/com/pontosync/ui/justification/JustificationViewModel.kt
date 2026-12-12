@@ -3,16 +3,26 @@ package br.com.pontosync.ui.justification
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.pontosync.data.local.InMemoryJustificationHistoryRepository
+import br.com.pontosync.data.local.InMemoryPunchReminderConfigRepository
 import br.com.pontosync.data.local.InMemoryUserProfileRepository
 import br.com.pontosync.data.pdf.JustificationPdfService
+import br.com.pontosync.data.repository.InMemoryPreJustificationRepository
+import br.com.pontosync.data.repository.InMemoryPunchReceiptRepository
+import br.com.pontosync.domain.model.DebitIncidentItem
+import br.com.pontosync.domain.model.DetectedMonthDeviation
 import br.com.pontosync.domain.model.JustificationDocument
 import br.com.pontosync.domain.model.JustificationFortnight
 import br.com.pontosync.domain.model.JustificationRow
 import br.com.pontosync.domain.model.JustificationType
 import br.com.pontosync.domain.model.JustificationValidationSummary
+import br.com.pontosync.domain.model.PreJustificationDraft
 import br.com.pontosync.domain.parser.JustificationReportTextParser
 import br.com.pontosync.domain.repository.JustificationHistoryRepository
+import br.com.pontosync.domain.repository.PreJustificationRepository
+import br.com.pontosync.domain.repository.PunchReceiptRepository
+import br.com.pontosync.domain.repository.PunchReminderConfigRepository
 import br.com.pontosync.domain.repository.UserProfileRepository
+import br.com.pontosync.domain.usecase.BuildPreJustificationsAndForecastUseCase
 import br.com.pontosync.domain.usecase.CoordinatorSharePayload
 import br.com.pontosync.domain.usecase.GenerateJustificationEmailUseCase
 import br.com.pontosync.domain.usecase.JustificationRulesEngine
@@ -20,10 +30,12 @@ import br.com.pontosync.ui.components.HumanDateFormatter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.YearMonth
 
 data class JustificationUiState(
     val document: JustificationDocument? = null,
@@ -32,6 +44,9 @@ data class JustificationUiState(
     val selectedFortnight: JustificationFortnight = JustificationFortnight.FIRST,
     val firstFortnightCutoffIso: String? = null,
     val expandedRowDate: String? = null,
+    val preparedDeviations: List<DetectedMonthDeviation> = emptyList(),
+    val preFilledFromDraftsCount: Int = 0,
+    val debitIncidentsForLetter: List<DebitIncidentItem> = emptyList(),
     val senderName: String = "",
     val senderRole: String = "",
     val recipientEmail: String = "",
@@ -90,6 +105,10 @@ class JustificationViewModel(
     private val userProfileRepository: UserProfileRepository = InMemoryUserProfileRepository(),
     private val generateJustificationEmailUseCase: GenerateJustificationEmailUseCase = GenerateJustificationEmailUseCase(),
     private val historyRepository: JustificationHistoryRepository = InMemoryJustificationHistoryRepository(),
+    private val preJustificationRepository: PreJustificationRepository = InMemoryPreJustificationRepository(),
+    private val punchReceiptRepository: PunchReceiptRepository = InMemoryPunchReceiptRepository(),
+    private val reminderConfigRepository: PunchReminderConfigRepository = InMemoryPunchReminderConfigRepository(),
+    private val buildForecastUseCase: BuildPreJustificationsAndForecastUseCase = BuildPreJustificationsAndForecastUseCase(),
     initialFillDate: LocalDate = LocalDate.now()
 ) : ViewModel() {
 
@@ -114,6 +133,71 @@ class JustificationViewModel(
                 }
             }
         }
+        viewModelScope.launch {
+            combine(
+                punchReceiptRepository.observeReceipts(),
+                preJustificationRepository.observeDrafts(),
+                reminderConfigRepository.observeConfig()
+            ) { receipts, drafts, config ->
+                val fillDate = _uiState.value.fillDate
+                val targetYm = receipts.maxByOrNull { it.isoDate }
+                    ?.referenceYearMonth
+                    ?.let { runCatching { YearMonth.parse(it) }.getOrNull() }
+                    ?: YearMonth.from(fillDate)
+                val deviations = buildForecastUseCase.detectMonthDeviations(
+                    yearMonth = targetYm,
+                    today = fillDate,
+                    receipts = receipts,
+                    draftsByIsoDate = drafts.associateBy { it.isoDate },
+                    scaleCode = config.scaleCode
+                )
+                deviations
+            }.collect { deviations ->
+                _uiState.update { state ->
+                    val incidents = buildForecastUseCase.extractDebitIncidentsForModel3(
+                        document = state.document,
+                        fillDate = state.fillDate,
+                        deviations = deviations
+                    )
+                    state.copy(
+                        preparedDeviations = deviations,
+                        debitIncidentsForLetter = incidents
+                    )
+                }
+            }
+        }
+    }
+
+    fun savePreJustificationDraft(
+        isoDate: String,
+        expectedType: JustificationType,
+        reason: String,
+        missingPunchTime: String = "",
+        balanceReason: String = ""
+    ) {
+        viewModelScope.launch {
+            val missingMap = if (expectedType == JustificationType.IMPAR && missingPunchTime.isNotBlank()) {
+                mapOf(1 to formatTimeInput(missingPunchTime))
+            } else {
+                emptyMap()
+            }
+            preJustificationRepository.saveDraft(
+                PreJustificationDraft(
+                    isoDate = isoDate,
+                    expectedType = expectedType,
+                    reason = reason.trim(),
+                    missingPunches = missingMap,
+                    balanceReason = balanceReason.trim(),
+                    updatedAtEpochMillis = System.currentTimeMillis()
+                )
+            )
+            _uiState.update {
+                it.copy(
+                    statusMessage = "Pré-justificativa salva para $isoDate.",
+                    isError = false
+                )
+            }
+        }
     }
 
     fun importJustificationPdf(pdfBytes: ByteArray) {
@@ -127,7 +211,12 @@ class JustificationViewModel(
                         onSuccess = { parsedDoc ->
                             originalPdfBytes = pdfBytes
                             val fillDate = _uiState.value.fillDate
-                            val enrichedDoc = prePopulateImparSlots(parsedDoc)
+                            val slottedDoc = prePopulateImparSlots(parsedDoc)
+                            val savedDrafts = preJustificationRepository.getAllDrafts().associateBy { it.isoDate }
+                            val (enrichedDoc, preFilledCount) = buildForecastUseCase.applyDraftsToJustificationDocument(
+                                document = slottedDoc,
+                                draftsByIsoDate = savedDrafts
+                            )
                             val savedCutoff = historyRepository.getFirstFortnightCutoff(enrichedDoc.periodKey)
                             val activeFortnight = if (savedCutoff != null) {
                                 JustificationFortnight.SECOND
@@ -148,6 +237,11 @@ class JustificationViewModel(
                                     firstFortnightCutoff = savedCutoff
                                 )
                             }?.isoDate
+                            val incidents = buildForecastUseCase.extractDebitIncidentsForModel3(
+                                document = enrichedDoc,
+                                fillDate = fillDate,
+                                deviations = _uiState.value.preparedDeviations
+                            )
 
                             _uiState.update { state ->
                                 state.copy(
@@ -156,11 +250,13 @@ class JustificationViewModel(
                                     selectedFortnight = activeFortnight,
                                     firstFortnightCutoffIso = savedCutoff?.toString(),
                                     expandedRowDate = firstRequired,
+                                    preFilledFromDraftsCount = preFilledCount,
+                                    debitIncidentsForLetter = incidents,
                                     senderName = state.senderName.ifBlank { parsedDoc.employeeName },
                                     senderRole = state.senderRole.ifBlank { parsedDoc.role },
                                     isLoading = false,
                                     validation = validation,
-                                    statusMessage = buildImportSummary(validation, activeFortnight, savedCutoff),
+                                    statusMessage = buildImportSummary(validation, activeFortnight, savedCutoff, preFilledCount),
                                     isError = false
                                 )
                             }
@@ -487,10 +583,17 @@ class JustificationViewModel(
     }
 
     private fun mutateRow(isoDate: String, transform: (JustificationRow) -> JustificationRow) {
+        var persistedRow: JustificationRow? = null
         _uiState.update { state ->
             val doc = state.document ?: return@update state
             val updatedRows = doc.rows.map { row ->
-                if (row.isoDate == isoDate) transform(row) else row
+                if (row.isoDate == isoDate) {
+                    val next = transform(row)
+                    persistedRow = next
+                    next
+                } else {
+                    row
+                }
             }
             val updatedDoc = doc.copy(rows = updatedRows)
             val validation = JustificationRulesEngine.validateDocument(
@@ -505,6 +608,20 @@ class JustificationViewModel(
                 statusMessage = null,
                 isError = false
             )
+        }
+        persistedRow?.let { row ->
+            viewModelScope.launch {
+                preJustificationRepository.saveDraft(
+                    PreJustificationDraft(
+                        isoDate = row.isoDate,
+                        expectedType = row.type,
+                        reason = row.reason,
+                        missingPunches = row.missingPunches.filterValues { it.isNotBlank() },
+                        balanceReason = row.balanceReason,
+                        updatedAtEpochMillis = System.currentTimeMillis()
+                    )
+                )
+            }
         }
     }
 
@@ -541,9 +658,13 @@ class JustificationViewModel(
     private fun buildImportSummary(
         validation: JustificationValidationSummary,
         fortnight: JustificationFortnight,
-        savedCutoff: LocalDate?
+        savedCutoff: LocalDate?,
+        preFilledCount: Int = 0
     ): String {
         val details = buildList {
+            if (preFilledCount > 0) {
+                add("$preFilledCount pré-preenchido(s) das marcações")
+            }
             if (fortnight == JustificationFortnight.SECOND && savedCutoff != null) {
                 add("2ª quinzena após ${HumanDateFormatter.formatBrDate(savedCutoff.toString())}")
             }

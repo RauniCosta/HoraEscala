@@ -30,7 +30,10 @@ class SharedPreferencesUserProfileRepository(
             coordinatorEmail = profile.coordinatorEmail.trim(),
             recipientGreeting = profile.recipientGreeting.trim()
                 .ifBlank { UserEmailProfile.DEFAULT_RECIPIENT_GREETING },
-            hrEmail = profile.hrEmail.trim()
+            hrEmail = profile.hrEmail.trim(),
+            employeeId = profile.employeeId.trim(),
+            city = profile.city.trim(),
+            unitDepartment = profile.unitDepartment.trim()
         )
         prefs.edit()
             .putString(KEY_NAME, sanitized.employeeName)
@@ -38,6 +41,9 @@ class SharedPreferencesUserProfileRepository(
             .putString(KEY_COORD_EMAIL, sanitized.coordinatorEmail)
             .putString(KEY_GREETING, sanitized.recipientGreeting)
             .putString(KEY_HR_EMAIL, sanitized.hrEmail)
+            .putString(KEY_EMPLOYEE_ID, sanitized.employeeId)
+            .putString(KEY_CITY, sanitized.city)
+            .putString(KEY_UNIT_DEPT, sanitized.unitDepartment)
             .apply()
         profileFlow.value = sanitized
     }
@@ -49,7 +55,10 @@ class SharedPreferencesUserProfileRepository(
         recipientGreeting = prefs.getString(KEY_GREETING, UserEmailProfile.DEFAULT_RECIPIENT_GREETING)
             .orEmpty()
             .ifBlank { UserEmailProfile.DEFAULT_RECIPIENT_GREETING },
-        hrEmail = prefs.getString(KEY_HR_EMAIL, "").orEmpty()
+        hrEmail = prefs.getString(KEY_HR_EMAIL, "").orEmpty(),
+        employeeId = prefs.getString(KEY_EMPLOYEE_ID, "").orEmpty(),
+        city = prefs.getString(KEY_CITY, "").orEmpty(),
+        unitDepartment = prefs.getString(KEY_UNIT_DEPT, "").orEmpty()
     )
 
     companion object {
@@ -59,6 +68,9 @@ class SharedPreferencesUserProfileRepository(
         private const val KEY_COORD_EMAIL = "coordinator_email"
         private const val KEY_GREETING = "recipient_greeting"
         private const val KEY_HR_EMAIL = "hr_email"
+        private const val KEY_EMPLOYEE_ID = "employee_id"
+        private const val KEY_CITY = "city"
+        private const val KEY_UNIT_DEPT = "unit_department"
     }
 }
 

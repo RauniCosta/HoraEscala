@@ -75,4 +75,33 @@ object CoordinatorIntentHelper {
         }
         context.startActivity(Intent.createChooser(sendIntent, "Enviar Justificativa Preenchida"))
     }
+
+    fun shareOfficialLetterPdf(
+        context: Context,
+        pdfBytes: ByteArray,
+        fileName: String,
+        emailPayload: CoordinatorSharePayload
+    ) {
+        val dir = File(context.cacheDir, "justificativas").apply { mkdirs() }
+        val outFile = File(dir, fileName)
+        outFile.writeBytes(pdfBytes)
+
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            outFile
+        )
+
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            if (emailPayload.recipientEmail.isNotBlank()) {
+                putExtra(Intent.EXTRA_EMAIL, arrayOf(emailPayload.recipientEmail))
+            }
+            putExtra(Intent.EXTRA_SUBJECT, emailPayload.subject)
+            putExtra(Intent.EXTRA_TEXT, emailPayload.body)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(sendIntent, "Enviar Carta Oficial"))
+    }
 }

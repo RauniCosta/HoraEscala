@@ -1,7 +1,7 @@
 package br.com.pontosync.ui.punch
 
-import android.Manifest
-import android.os.Build
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -37,14 +38,16 @@ import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,16 +61,19 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import br.com.pontosync.data.reminder.PunchReminderNotificationHelper
 import br.com.pontosync.domain.model.DailyPunchTrackingSummary
+import br.com.pontosync.domain.model.DetectedMonthDeviation
 import br.com.pontosync.domain.model.DurationFormatter
+import br.com.pontosync.domain.model.JustificationType
 import br.com.pontosync.domain.model.NextPunchReminder
 import br.com.pontosync.domain.model.PunchReceipt
 import br.com.pontosync.domain.model.PunchReceiptSource
 import br.com.pontosync.domain.model.PunchReminderConfig
 import br.com.pontosync.domain.model.ScheduledPunchSlot
+import br.com.pontosync.domain.usecase.JustificationRulesEngine
 import br.com.pontosync.ui.components.EditorialHairline
 import br.com.pontosync.ui.components.EditorialSectionHeader
 import br.com.pontosync.ui.components.EditorialSheet
@@ -86,14 +92,12 @@ fun PunchTrackerScreen(
     onImportReceiptPdfBytes: (ByteArray, PunchReceiptSource) -> Unit,
     onCaptureReceiptText: (String, PunchReceiptSource) -> Unit,
     onDeleteReceipt: (String) -> Unit,
-    onSetRemindersEnabled: (Boolean) -> Unit,
-    onSetScaleCode: (String) -> Unit,
-    onSetLeadMinutes: (Int) -> Unit,
-    onSetSkipHolidays: (Boolean) -> Unit,
-    onSetSkipCompensations: (Boolean) -> Unit,
-    onSendTestNotification: () -> Unit,
     onToggleExpandDay: (String) -> Unit,
+    onToggleExpandDeviation: (String) -> Unit,
+    onSavePreJustification: (String, JustificationType, String, String, String) -> Unit,
     onClearPortalBanner: () -> Unit,
+    onNavigateToCentral: () -> Unit,
+    onNavigateToJustify: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -103,16 +107,6 @@ fun PunchTrackerScreen(
     if (openPortalInitially && !showPortalDialog) {
         showPortalDialog = true
         onConsumedInitialPortalOpen()
-    }
-
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            onSetRemindersEnabled(true)
-        } else {
-            onSetRemindersEnabled(false)
-        }
     }
 
     val openReceiptPdfLauncher = rememberLauncherForActivityResult(
@@ -161,10 +155,15 @@ fun PunchTrackerScreen(
                     onClearPortalBanner()
                     showPortalDialog = true
                 },
+                onOpenExternalBrowser = {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uiState.config.portalUrl))
+                    runCatching { context.startActivity(intent) }
+                },
                 onImportPdf = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     openReceiptPdfLauncher.launch(arrayOf("application/pdf"))
-                }
+                },
+                onOpenAlertSettings = onNavigateToCentral
             )
         }
 
@@ -184,41 +183,19 @@ fun PunchTrackerScreen(
             }
         }
 
-        item {
-            ReminderSettingsSection(
-                config = uiState.config,
-                nextReminder = uiState.nextReminder,
-                onToggleEnabled = { enable ->
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        !PunchReminderNotificationHelper.hasNotificationPermission(context)
-                    ) {
-                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        onSetRemindersEnabled(enable)
-                    }
-                },
-                onSelectScale = { scale ->
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSetScaleCode(scale)
-                },
-                onSelectLeadMinutes = { mins ->
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSetLeadMinutes(mins)
-                },
-                onToggleSkipHolidays = onSetSkipHolidays,
-                onToggleSkipCompensations = onSetSkipCompensations,
-                onSendTestNotification = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        !PunchReminderNotificationHelper.hasNotificationPermission(context)
-                    ) {
-                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        onSendTestNotification()
-                    }
-                }
-            )
+        if (uiState.monthDeviations.isNotEmpty()) {
+            item {
+                MonthDeviationsPreJustificationSection(
+                    deviations = uiState.monthDeviations,
+                    expandedIso = uiState.expandedDeviationIso,
+                    onToggleExpand = { iso ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleExpandDeviation(iso)
+                    },
+                    onSavePreJustification = onSavePreJustification,
+                    onNavigateToJustify = onNavigateToJustify
+                )
+            }
         }
 
         item {
@@ -247,7 +224,9 @@ private fun PunchHeroHeader(
     nextReminder: NextPunchReminder?,
     isImporting: Boolean,
     onOpenPortal: () -> Unit,
-    onImportPdf: () -> Unit
+    onOpenExternalBrowser: () -> Unit,
+    onImportPdf: () -> Unit,
+    onOpenAlertSettings: () -> Unit
 ) {
     val palette = PontoSyncThemeDefaults.palette
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -258,7 +237,7 @@ private fun PunchHeroHeader(
                 color = palette.inkPrimary
             )
             val subtitle = when {
-                todayTracking == null -> "Marque no PontoWeb e colete seus comprovantes automaticamente."
+                todayTracking == null -> "Marque no PontoWeb e prepare suas justificativas no mesmo dia."
                 !todayTracking.isWorkDay -> "${todayTracking.dayNamePt} · ${todayTracking.offReason ?: "Sem expediente"}."
                 todayTracking.isAllExpectedCollected -> "Todas as ${todayTracking.totalExpectedCount} marcações de hoje coletadas."
                 else -> "Escala ${config.scaleCode} · ${todayTracking.collectedExpectedCount}/${todayTracking.totalExpectedCount} marcações coletadas hoje."
@@ -277,41 +256,43 @@ private fun PunchHeroHeader(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (nextReminder != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenAlertSettings),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.NotificationsActive,
+                            imageVector = if (nextReminder != null) Icons.Outlined.NotificationsActive else Icons.Outlined.Schedule,
                             contentDescription = null,
-                            tint = palette.credit,
+                            tint = if (nextReminder != null) palette.credit else palette.inkMuted,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Próximo alerta: ${HumanDateFormatter.formatShortDate(nextReminder.expectedIsoDate)} às ${nextReminder.triggerTimeFormatted} (${nextReminder.slotLabel.title} ${nextReminder.expectedTimeFormatted})",
+                            text = if (nextReminder != null) {
+                                "Alerta: ${HumanDateFormatter.formatShortDate(nextReminder.expectedIsoDate)} às ${nextReminder.triggerTimeFormatted} (${nextReminder.slotLabel.title})"
+                            } else {
+                                "Alertas de escala desativados — toque para configurar"
+                            },
                             style = MaterialTheme.typography.bodySmall.merge(TabularNumberStyle),
                             fontWeight = FontWeight.Medium,
-                            color = palette.inkPrimary
+                            color = if (nextReminder != null) palette.inkPrimary else palette.inkSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Schedule,
-                            contentDescription = null,
-                            tint = palette.inkMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Abra o PontoWeb aqui dentro para coletar o comprovante assim que bater o ponto.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.inkSecondary
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = "Configurar alertas na Central",
+                        tint = palette.inkMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
 
                 PrimaryInkButton(
@@ -320,23 +301,266 @@ private fun PunchHeroHeader(
                     onClick = onOpenPortal
                 )
 
-                TextButton(
-                    onClick = onImportPdf,
-                    enabled = !isImporting,
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.UploadFile,
-                        contentDescription = null,
-                        tint = palette.inkSecondary,
-                        modifier = Modifier.size(17.dp)
-                    )
+                    TextButton(onClick = onOpenExternalBrowser) {
+                        Icon(
+                            imageVector = Icons.Outlined.OpenInBrowser,
+                            contentDescription = null,
+                            tint = palette.inkSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Abrir no Chrome",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = palette.inkSecondary,
+                            modifier = Modifier.padding(start = 5.dp)
+                        )
+                    }
+                    TextButton(onClick = onImportPdf, enabled = !isImporting) {
+                        Icon(
+                            imageVector = Icons.Outlined.UploadFile,
+                            contentDescription = null,
+                            tint = palette.inkSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (isImporting) "Importando..." else "Importar PDF",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = palette.inkSecondary,
+                            modifier = Modifier.padding(start = 5.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthDeviationsPreJustificationSection(
+    deviations: List<DetectedMonthDeviation>,
+    expandedIso: String?,
+    onToggleExpand: (String) -> Unit,
+    onSavePreJustification: (String, JustificationType, String, String, String) -> Unit,
+    onNavigateToJustify: () -> Unit
+) {
+    val palette = PontoSyncThemeDefaults.palette
+    val preparedCount = deviations.count { it.isPrepared }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        EditorialSectionHeader(
+            title = "Desvios do mês (pré-justificativa)",
+            trailing = {
+                TextButton(
+                    onClick = onNavigateToJustify,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                ) {
                     Text(
-                        text = if (isImporting) "Importando PDF..." else "Importar PDF de comprovantes",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = palette.inkSecondary,
-                        modifier = Modifier.padding(start = 6.dp)
+                        text = "$preparedCount/${deviations.size} prontos",
+                        style = MaterialTheme.typography.labelMedium.merge(TabularNumberStyle),
+                        color = if (preparedCount == deviations.size) palette.credit else palette.inkPrimary
                     )
+                }
+            }
+        )
+
+        EditorialSheet {
+            deviations.forEachIndexed { idx, dev ->
+                DeviationPreJustificationItem(
+                    deviation = dev,
+                    isExpanded = expandedIso == dev.isoDate,
+                    onToggleExpand = { onToggleExpand(dev.isoDate) },
+                    onSave = { reason, missing, balanceReason ->
+                        onSavePreJustification(dev.isoDate, dev.detectedType, reason, missing, balanceReason)
+                    }
+                )
+                if (idx < deviations.lastIndex) {
+                    EditorialHairline(modifier = Modifier.padding(horizontal = 16.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviationPreJustificationItem(
+    deviation: DetectedMonthDeviation,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onSave: (reason: String, missingTime: String, balanceReason: String) -> Unit
+) {
+    val palette = PontoSyncThemeDefaults.palette
+    var reason by remember(deviation.isoDate, deviation.draft?.reason) {
+        mutableStateOf(deviation.draft?.reason.orEmpty())
+    }
+    var missingTime by remember(deviation.isoDate, deviation.draft?.missingPunches) {
+        mutableStateOf(deviation.draft?.missingPunches?.values?.firstOrNull().orEmpty())
+    }
+    var balanceReason by remember(deviation.isoDate, deviation.draft?.balanceReason) {
+        mutableStateOf(deviation.draft?.balanceReason.orEmpty())
+    }
+    val presets = remember(deviation.detectedType) {
+        JustificationRulesEngine.quickReasonPresets(deviation.detectedType)
+    }
+
+    val (badgeInk, badgeWash) = when (deviation.detectedType) {
+        JustificationType.CREDITO -> palette.credit to palette.creditWash
+        JustificationType.IMPAR -> palette.holiday to palette.holidayWash
+        else -> palette.debit to palette.debitWash
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggleExpand)
+                .padding(horizontal = 16.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .background(
+                        color = if (deviation.isPrepared) palette.credit else badgeInk.copy(alpha = 0.5f),
+                        shape = CircleShape
+                    )
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "${HumanDateFormatter.formatShortDate(deviation.isoDate)} · ${deviation.dayOfWeek}",
+                        style = MaterialTheme.typography.titleSmall.merge(TabularNumberStyle),
+                        color = palette.inkPrimary
+                    )
+                    Box(
+                        modifier = Modifier
+                            .background(badgeWash, RoundedCornerShape(5.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = deviation.detectedType.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = badgeInk
+                        )
+                    }
+                }
+                Text(
+                    text = if (deviation.draft?.reason?.isNotBlank() == true) {
+                        "Pré-justificado: ${deviation.draft.reason}"
+                    } else {
+                        "Toque para preparar o motivo antes do PDF do RH"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (deviation.isPrepared) palette.credit else palette.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = deviation.formattedDelta,
+                style = MaterialTheme.typography.labelLarge.merge(TabularNumberStyle),
+                color = if (deviation.deltaMinutes < 0) palette.debit else palette.credit
+            )
+            Icon(
+                imageVector = if (isExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                contentDescription = null,
+                tint = palette.inkMuted,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        AnimatedVisibility(
+            visible = isExpanded,
+            enter = expandVertically(tween(ImpeccableMotion.STANDARD_MS, easing = ImpeccableMotion.StandardEasing)) +
+                fadeIn(tween(ImpeccableMotion.FAST_MS)),
+            exit = shrinkVertically(tween(ImpeccableMotion.FAST_MS, easing = ImpeccableMotion.StandardEasing)) +
+                fadeOut(tween(ImpeccableMotion.FAST_MS))
+        ) {
+            val fieldColors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = palette.surface,
+                unfocusedContainerColor = palette.surface,
+                focusedBorderColor = palette.actionPrimary,
+                unfocusedBorderColor = palette.hairline
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.surfaceSubtle.copy(alpha = 0.45f))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (deviation.detectedType == JustificationType.IMPAR) {
+                    OutlinedTextField(
+                        value = missingTime,
+                        onValueChange = { missingTime = it },
+                        label = { Text("Horário faltante (HH:MM)") },
+                        placeholder = { Text("Ex.: 13:30") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = fieldColors,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = { Text("Motivo preparado") },
+                    maxLines = 2,
+                    colors = fieldColors,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (deviation.detectedType == JustificationType.IMPAR) {
+                    OutlinedTextField(
+                        value = balanceReason,
+                        onValueChange = { balanceReason = it },
+                        label = { Text("Motivo do crédito/débito (se houver)") },
+                        maxLines = 2,
+                        colors = fieldColors,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    presets.forEach { preset ->
+                        Surface(
+                            onClick = { reason = preset },
+                            color = palette.surface,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, palette.hairline)
+                        ) {
+                            Text(
+                                text = preset,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.inkSecondary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { onSave(reason, missingTime, balanceReason) }) {
+                        Text(
+                            text = "Salvar pré-justificativa",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.inkPrimary
+                        )
+                    }
                 }
             }
         }
@@ -384,7 +608,6 @@ private fun TodayScaleTrackingSection(today: DailyPunchTrackingSummary) {
                         .fillMaxWidth()
                         .background(palette.debitWash)
                         .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -477,200 +700,6 @@ private fun TodaySlotRow(slot: ScheduledPunchSlot) {
 }
 
 @Composable
-private fun ReminderSettingsSection(
-    config: PunchReminderConfig,
-    nextReminder: NextPunchReminder?,
-    onToggleEnabled: (Boolean) -> Unit,
-    onSelectScale: (String) -> Unit,
-    onSelectLeadMinutes: (Int) -> Unit,
-    onToggleSkipHolidays: (Boolean) -> Unit,
-    onToggleSkipCompensations: (Boolean) -> Unit,
-    onSendTestNotification: () -> Unit
-) {
-    val palette = PontoSyncThemeDefaults.palette
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        EditorialSectionHeader(title = "Notificações da escala")
-        EditorialSheet {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Alertar nos horários de marcação",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = palette.inkPrimary
-                    )
-                    Text(
-                        text = "Notifica entrada, intervalo, retorno e saída da escala.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.inkSecondary
-                    )
-                }
-                Switch(
-                    checked = config.enabled,
-                    onCheckedChange = onToggleEnabled,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = palette.onActionPrimary,
-                        checkedTrackColor = palette.actionPrimary
-                    )
-                )
-            }
-
-            EditorialHairline(modifier = Modifier.padding(horizontal = 16.dp))
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Escala ativa",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = palette.inkMuted
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf("P1383" to "P1383 · 30h", "P0032" to "P0032 · 16h").forEach { (code, label) ->
-                        val selected = config.scaleCode.equals(code, ignoreCase = true)
-                        Surface(
-                            onClick = { onSelectScale(code) },
-                            color = if (selected) palette.actionPrimary else palette.surface,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, if (selected) palette.actionPrimary else palette.hairline),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(vertical = 9.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) palette.onActionPrimary else palette.inkSecondary
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Text(
-                    text = "Antecedência do alerta",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = palette.inkMuted
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PunchReminderConfig.LEAD_MINUTE_OPTIONS.forEach { mins ->
-                        val selected = config.leadMinutes == mins
-                        Surface(
-                            onClick = { onSelectLeadMinutes(mins) },
-                            color = if (selected) palette.actionPrimary else palette.surface,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, if (selected) palette.actionPrimary else palette.hairline)
-                        ) {
-                            Text(
-                                text = if (mins == 0) "No horário" else "$mins min antes",
-                                style = MaterialTheme.typography.labelMedium.merge(TabularNumberStyle),
-                                color = if (selected) palette.onActionPrimary else palette.inkSecondary,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            EditorialHairline(modifier = Modifier.padding(horizontal = 16.dp))
-
-            CompactToggleRow(
-                title = "Pular feriados cadastrados",
-                checked = config.skipHolidays,
-                onCheckedChange = onToggleSkipHolidays
-            )
-            EditorialHairline(modifier = Modifier.padding(horizontal = 16.dp))
-            CompactToggleRow(
-                title = "Pular dias com compensação agendada",
-                checked = config.skipCompensations,
-                onCheckedChange = onToggleSkipCompensations
-            )
-
-            EditorialHairline(modifier = Modifier.padding(horizontal = 16.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (nextReminder != null) {
-                        "Agendado: ${HumanDateFormatter.formatShortDate(nextReminder.expectedIsoDate)} · ${nextReminder.triggerTimeFormatted}"
-                    } else if (config.enabled) {
-                        "Sem batidas futuras nos próximos 14 dias."
-                    } else {
-                        "Ative para receber alertas."
-                    },
-                    style = MaterialTheme.typography.bodySmall.merge(TabularNumberStyle),
-                    color = palette.inkMuted,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(
-                    onClick = onSendTestNotification,
-                    contentPadding = PaddingValues(horizontal = 8.dp)
-                ) {
-                    Text(
-                        text = "Testar alerta",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = palette.inkPrimary
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompactToggleRow(
-    title: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    val palette = PontoSyncThemeDefaults.palette
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium,
-            color = palette.inkPrimary,
-            modifier = Modifier.weight(1f)
-        )
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = palette.onActionPrimary,
-                checkedTrackColor = palette.actionPrimary
-            )
-        )
-    }
-}
-
-@Composable
 private fun CollectedReceiptsHistorySection(
     dailyHistory: List<DailyPunchTrackingSummary>,
     totalReceiptsCount: Int,
@@ -694,7 +723,7 @@ private fun CollectedReceiptsHistorySection(
         EditorialSheet {
             if (dailyHistory.isEmpty()) {
                 Text(
-                    text = "Nenhum comprovante salvo ainda. Marque pelo PontoWeb acima ou importe um PDF de comprovantes para começar o controle.",
+                    text = "Nenhum comprovante salvo ainda. Marque pelo PontoWeb acima ou importe um PDF de comprovantes.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.inkSecondary,
                     modifier = Modifier.padding(16.dp)

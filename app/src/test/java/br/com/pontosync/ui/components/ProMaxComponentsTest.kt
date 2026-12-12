@@ -44,7 +44,7 @@ class ProMaxComponentsTest {
         assertEquals("contato@pontosync.example", DeveloperProfile.DEVELOPER_EMAIL)
         assertEquals("https://github.com/RauniCosta/HoraEscala", DeveloperProfile.DEVELOPER_GITHUB)
         assertEquals("br.com.pontosync", DeveloperProfile.APPLICATION_ID)
-        assertEquals("1.3.0", DeveloperProfile.VERSION_NAME)
+        assertEquals("2.0.0", DeveloperProfile.VERSION_NAME)
     }
 
     @Test
