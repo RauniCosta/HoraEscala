@@ -1,9 +1,8 @@
 package br.com.pontosync.ui.punch
 
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -102,11 +101,13 @@ fun PunchTrackerScreen(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    var showPortalDialog by remember { mutableStateOf(false) }
+    val exactPortalUrl = PontoWebActivity.EXACT_PORTAL_URL
 
-    if (openPortalInitially && !showPortalDialog) {
-        showPortalDialog = true
-        onConsumedInitialPortalOpen()
+    LaunchedEffect(openPortalInitially) {
+        if (openPortalInitially) {
+            onConsumedInitialPortalOpen()
+            context.startActivity(PontoWebActivity.createIntent(context, exactPortalUrl))
+        }
     }
 
     val openReceiptPdfLauncher = rememberLauncherForActivityResult(
@@ -120,23 +121,6 @@ fun PunchTrackerScreen(
                 onImportReceiptPdfBytes(bytes, PunchReceiptSource.PDF_IMPORT)
             }
         }
-    }
-
-    if (showPortalDialog) {
-        PontoWebPortalDialog(
-            portalUrl = uiState.config.portalUrl,
-            captureBannerMessage = uiState.portalCaptureBanner,
-            onCaptureReceiptText = { text ->
-                onCaptureReceiptText(text, PunchReceiptSource.WEBVIEW_AUTO)
-            },
-            onCaptureReceiptPdfBytes = { bytes ->
-                onImportReceiptPdfBytes(bytes, PunchReceiptSource.WEBVIEW_DOWNLOAD)
-            },
-            onDismiss = {
-                showPortalDialog = false
-                onClearPortalBanner()
-            }
-        )
     }
 
     LazyColumn(
@@ -153,11 +137,11 @@ fun PunchTrackerScreen(
                 onOpenPortal = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onClearPortalBanner()
-                    showPortalDialog = true
+                    context.startActivity(PontoWebActivity.createIntent(context, exactPortalUrl))
                 },
                 onOpenExternalBrowser = {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uiState.config.portalUrl))
-                    runCatching { context.startActivity(intent) }
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    PontoWebActivity.openInExternalBrowser(context, exactPortalUrl)
                 },
                 onImportPdf = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

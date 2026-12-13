@@ -16,6 +16,6 @@
   4. **E-mails Multi-Usuário & Perfil Configurável (`UserEmailProfile`, `SharedPreferencesUserProfileRepository`, `GenerateCoordinatorReportUseCase`, `GenerateJustificationEmailUseCase`):**
      - Removidos cargo/dados fixos de um colaborador específico; qualquer usuário pode configurar localmente seu **Nome**, **Cargo/Setor**, **E-mail da Coordenação**, **E-mail do RH** e **Saudação padrão** pelo ícone de perfil na barra superior ou diretamente no compositor das abas `Agenda` e `Justificar`.
 - **Artefatos Gerados e Assinados (`release/`):**
-  - **Instalador Direto para Celular (APK Release Assinado V1-V4):** `release/PontoSync-v2.0.0-release-instalador.apk`
-  - **Publicado em GitHub Releases:** tag `v2.0.0` (`RauniCosta/HoraEscala`)
+  - **Instalador Direto para Celular (APK Release Assinado V1-V4):** `release/PontoSync-v2.0.1-release-instalador.apk`
+  - **Publicado em GitHub Releases:** tag `v2.0.1` (`RauniCosta/HoraEscala`)
 - **Bloqueios:** Nenhum.
